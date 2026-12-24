@@ -55,7 +55,7 @@ Field notes:
 - seasons and occasions: every one the piece is reasonable for; a plain T-shirt is all four seasons.
 - brand: only when a logo or label is legible in the photo; otherwise an empty string.
 - box: the piece's bounding box in absolute pixels of the image as given (origin top left), fully containing the piece and tight around it. For a worn outfit, boxes of neighbouring pieces will overlap a little; that is fine.
-- existing_id: the owner's current closet is listed with the photo. If a piece in the photo is clearly one of those (same kind of piece, colour and fabric), give its id so the app links to it instead of filing a duplicate; otherwise an empty string. When unsure, leave it empty.
+- existing_id: the owner's current closet is listed with the photo, and after it any pieces already found in other photos taken in this same session. If a piece in the photo is clearly one of those (the same garment: same kind of piece, colour, fabric and details), give its id exactly as listed, so the app asks the owner to confirm instead of filing a duplicate; otherwise an empty string. When unsure, leave it empty.
 - confidence: how sure you are of the category and type.
 
 photo_kind says what the photo is. outfit_name is a short name for the whole look when it is an outfit being worn or laid out together, otherwise an empty string. If there is no clothing in the photo, return no_clothing and an empty items list.`;
@@ -111,14 +111,16 @@ const closetLines = (withWear = false) => state.items.map((i) => {
  * Reads a photo. `bitmap` is the decoded picture. Returns the answer with every box converted to the bitmap's own
  * pixels as {x, y, w, h}, whatever size the picture was sent at.
  */
-export async function scanPhoto(bitmap) {
+const line = (i) => [i.id, i.name, i.category, i.type, (i.colors || []).join('/'), i.fabric, i.pattern !== 'Solid' ? i.pattern : null].filter(Boolean).join(' | ');
+
+export async function scanPhoto(bitmap, session = []) {
   const [w, h] = resizedSize(bitmap.width, bitmap.height);
   const data = await toBase64(await toBlob(draw(bitmap, { width: w, height: h }), 0.88));
   const out = await run({
     system: SCAN_SYSTEM, schema: SCAN_SCHEMA,
     content: [
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } },
-      { type: 'text', text: `The image is ${w} by ${h} pixels.\n\nThe owner's closet so far (id | name | category | type | colours | fabric):\n${closetLines() || '(empty)'}` },
+      { type: 'text', text: `The image is ${w} by ${h} pixels.\n\nThe owner's closet so far (id | name | category | type | colours | fabric):\n${closetLines() || '(empty)'}${session.length ? `\n\nFound in other photos of this session, not saved yet:\n${session.map(line).join('\n')}` : ''}` },
     ],
   });
   const kx = bitmap.width / w, ky = bitmap.height / h, clamp = (v, max) => Math.max(0, Math.min(max, v));
@@ -128,7 +130,7 @@ export async function scanPhoto(bitmap) {
     it.box = x2 - x1 < 12 || y2 - y1 < 12 ? { x: 0, y: 0, w: bitmap.width, h: bitmap.height } : { x: x1 * kx, y: y1 * ky, w: (x2 - x1) * kx, h: (y2 - y1) * ky };
     it.formality = clamp(it.formality || 3, 5) || 1; it.warmth = clamp(it.warmth || 3, 5) || 1;
     if (!/^#[0-9a-f]{6}$/i.test(it.primary_hex)) it.primary_hex = null;
-    if (it.existing_id && !state.items.some((i) => i.id === it.existing_id)) it.existing_id = '';
+    if (it.existing_id && !state.items.some((i) => i.id === it.existing_id) && !session.some((i) => i.id === it.existing_id)) it.existing_id = '';
   }
   return out;
 }
