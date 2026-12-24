@@ -125,6 +125,15 @@ export async function scanPhoto(bitmap, session = []) {
       { type: 'text', text: `The image is ${w} by ${h} pixels.\n\nThe owner's closet so far (id | name | category | type | colours | fabric):\n${closetLines() || '(empty)'}${session.length ? `\n\nFound in other photos of this session, not saved yet:\n${session.map(line).join('\n')}` : ''}` },
     ],
   });
+  return tidy(out, w, h, bitmap, session);
+}
+
+/**
+ * Makes a reading safe to use: boxes (given in the pixels of a w x h picture) become {x, y, w, h} in the pixels of
+ * `bitmap`, numbers are kept in range, and a match that points at nothing is dropped. Used for Claude's live answers
+ * and for sorted results that arrive as a file.
+ */
+export function tidy(out, w, h, bitmap, session = []) {
   const kx = bitmap.width / w, ky = bitmap.height / h, clamp = (v, max) => Math.max(0, Math.min(max, v));
   for (const it of out.items) {
     const x1 = clamp(Math.min(it.box.x1, it.box.x2), w), x2 = clamp(Math.max(it.box.x1, it.box.x2), w);

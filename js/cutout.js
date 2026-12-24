@@ -53,20 +53,28 @@ export async function cutOut(src, { maxEdge = 1100, model } = {}) {
   // the outline's box, in the picture's own pixels, with a little air around it
   const pad = 0.02, bx = Math.max(0, (x0 / SIZE - pad) * W), by = Math.max(0, (y0 / SIZE - pad) * H);
   const box = { x: bx, y: by, w: Math.min(W, ((x1 + 1) / SIZE + pad) * W) - bx, h: Math.min(H, ((y1 + 1) / SIZE + pad) * H) - by };
-  const canvas = draw(src, { box, maxEdge }), ctx = canvas.getContext('2d');
-  // the mask as a picture, enlarged smoothly over the same box, then sharpened so edges are crisp rather than foggy
-  const small = document.createElement('canvas'); small.width = small.height = SIZE;
-  const md = small.getContext('2d').createImageData(SIZE, SIZE);
-  for (let i = 0; i < SIZE * SIZE; i++) { md.data[i * 4 + 3] = Math.round(mask[i] * 255); }
+  const canvas = maskedCut(src, mask, SIZE, box, maxEdge);
+  return { canvas, cover };
+}
+
+/**
+ * Cuts the part of `src` inside `box` with a mask: a size x size grid over the whole picture, 0 (drop) to 1 (keep).
+ * The mask is enlarged smoothly and then sharpened, so edges are crisp rather than foggy. Returns the canvas.
+ */
+export function maskedCut(src, mask, size, box, maxEdge = 1100) {
+  const W = src.width, H = src.height, canvas = draw(src, { box, maxEdge }), ctx = canvas.getContext('2d');
+  const small = document.createElement('canvas'); small.width = small.height = size;
+  const md = small.getContext('2d').createImageData(size, size);
+  for (let i = 0; i < size * size; i++) md.data[i * 4 + 3] = Math.round(mask[i] * 255);
   small.getContext('2d').putImageData(md, 0, 0);
   const big = document.createElement('canvas'); big.width = canvas.width; big.height = canvas.height;
   const bctx = big.getContext('2d'); bctx.imageSmoothingQuality = 'high';
-  bctx.drawImage(small, (box.x / W) * SIZE, (box.y / H) * SIZE, (box.w / W) * SIZE, (box.h / H) * SIZE, 0, 0, big.width, big.height);
-  const bd = bctx.getImageData(0, 0, big.width, big.height), a = bd.data;
-  for (let i = 3; i < a.length; i += 4) { const t = Math.min(1, Math.max(0, (a[i] / 255 - 0.3) / 0.4)); a[i] = Math.round(t * t * (3 - 2 * t) * 255); }
+  bctx.drawImage(small, (box.x / W) * size, (box.y / H) * size, (box.w / W) * size, (box.h / H) * size, 0, 0, big.width, big.height);
+  const bd = bctx.getImageData(0, 0, big.width, big.height), al = bd.data;
+  for (let i = 3; i < al.length; i += 4) { const t = Math.min(1, Math.max(0, (al[i] / 255 - 0.3) / 0.4)); al[i] = Math.round(t * t * (3 - 2 * t) * 255); }
   bctx.putImageData(bd, 0, 0);
   ctx.globalCompositeOperation = 'destination-in'; ctx.drawImage(big, 0, 0);
-  return { canvas, cover };
+  return canvas;
 }
 
 /** The cut-out as a file: WebP where the browser can write it, PNG otherwise. Both keep the transparency. */

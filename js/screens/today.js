@@ -7,6 +7,7 @@ import { seasonNow } from '../taxonomy.js';
 import { styleOutfits, hasKey } from '../ai.js';
 import { loadSample } from '../sample.js';
 import { refresh } from '../app.js';
+import { waitingCard } from '../sorting.js';
 
 let wx, wxAsked = false, ideas = null, ideasKey = '', index = 0, asked = null, asking = false, askText = '';
 
@@ -20,7 +21,7 @@ export function render() {
   const icons = [h('a', { class: 'btn icon-only quiet', href: '#/stats', 'aria-label': 'Stats' }, icon('chart')), h('a', { class: 'btn icon-only quiet', href: '#/settings', 'aria-label': 'Settings' }, icon('sliders'))];
 
   if (!state.items.length) {
-    return h('div', null, titleRow('Today', sub, ...icons),
+    return h('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 'var(--gap)' } }, titleRow('Today', sub, ...icons), waitingCard(),
       h('div', { class: 'card', style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '16px' } },
         h('h2', null, 'Your closet is empty'),
         h('p', { class: 'muted' }, 'Photograph your clothes one piece at a time, or a whole outfit at once. Drape names each piece, files it by category, colour and fabric, and from then on suggests what to wear each morning.'),
@@ -29,7 +30,7 @@ export function render() {
   }
   const ready = readiness();
   if (!ready.ready) {
-    return h('div', null, titleRow('Today', sub, ...icons),
+    return h('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 'var(--gap)' } }, titleRow('Today', sub, ...icons), waitingCard(),
       h('div', { class: 'card', style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '12px' } }, h('h2', null, 'Almost enough for a first outfit'),
         h('p', { class: 'muted' }, `${fmt.plural(state.items.length, 'piece')} so far. An outfit needs these:`),
         h('div', { class: 'row' }, ready.steps.map((s) => h('span', { class: `pill ${s.done ? 'good' : ''}` }, s.done ? icon('check', 12) : null, s.label))),
@@ -55,6 +56,7 @@ export function render() {
     h('div', { class: 'today' },
       pick ? pickCard(pick, count) : h('div', { class: 'card' }, empty('Nothing clean makes a full outfit right now.', h('a', { class: 'btn', href: '#/closet' }, 'Open the closet'))),
       h('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 'var(--gap)' } },
+        waitingCard(),
         stylistCard(ctx, line),
         moreIdeas(Boolean(lead), count),
         waiting.length ? h('div', { class: 'card' }, h('div', { class: 'spread', style: { marginBottom: '10px' } }, h('h2', null, 'Waiting to be worn'), h('span', { class: 'muted small' }, 'Not worn in 45 days or more')),

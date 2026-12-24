@@ -4,6 +4,7 @@ import { settings, state, exportAll, importAll, wipe, today } from '../db.js';
 import { MODELS, testKey } from '../ai.js';
 import { loadSample, removeSample, hasSample } from '../sample.js';
 import { cutAll, showOriginals } from '../cutout.js';
+import { waitingCard } from '../sorting.js';
 
 export const manual = true;
 
@@ -39,6 +40,9 @@ export async function render() {
         h('p', { class: 'hint' }, 'Create one at platform.claude.com. It is kept only on this device, and photos go straight from here to Anthropic when you scan. Each scan costs about a cent or two on your Anthropic account.')),
       h('div', { class: 'field' }, h('label', { for: 'model' }, 'Model'), model, h('p', { class: 'hint' }, 'Opus reads fabric and fine detail best. Opus 5.6 needs standard 30-day data retention on the Anthropic account.')),
       h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: () => saveKey(true) }, 'Save and test'), h('button', { class: 'btn', onclick: () => saveKey(false) }, 'Save')), status),
+    section('Without a key', 'Drape still reads photos of you wearing an outfit on this phone: it finds the pieces, their outline and colour. For full names, fabrics and duplicates, send photos to Claude from the scan review: you save one file to OneDrive, Claude sorts it on the computer, and you import the results here.',
+      waitingCard() || row('No photos are waiting', 'Photos you send for sorting are listed here until their results are imported.', null),
+      h('p', { class: 'hint' }, 'Reading on the phone uses a free model (about 29 MB, downloaded once), for personal use only.')),
     section('Photos', 'A cut-out removes the background of each piece, so everything in your closet sits on the same clean tile. It is done on this device: no photo is uploaded for it. The original is always kept.',
       row('Clean cut-outs', 'For new scans and every piece already here. The first use downloads about 20 MB, once.',
         h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: s.cutouts || null, 'aria-label': 'Clean cut-outs', onchange: async (e) => {

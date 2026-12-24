@@ -50,15 +50,29 @@ export function seasonNow(d = new Date()) {
 }
 
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-/** The named colour closest to a hex value ("redmean" distance, which tracks the eye better than plain RGB). */
+// CIELAB: distances in it match how different two colours look, which plain RGB distances do not
+function lab(hex) {
+  const [r, g, b] = rgb(hex).map((v) => { v /= 255; return v > 0.04045 ? ((v + 0.055) / 1.055) ** 2.4 : v / 12.92; });
+  const f = (v) => (v > 0.008856 ? Math.cbrt(v) : 7.787 * v + 16 / 116);
+  const x = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.9505), y = f(0.2126 * r + 0.7152 * g + 0.0722 * b), z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.089);
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+}
+// several real-world shades for each name: a "grey" can be slate or dove, a "brown" can be chocolate, rust or taupe
+const SHADES = {
+  black: ['#0d0d0d', '#1c1c1c', '#242428', '#011419', '#1a1410'], white: ['#ffffff', '#f7f7f5', '#ededeb'],
+  grey: ['#8d8f92', '#5b5a65', '#6e7074', '#a6a8b8', '#b9bbbf', '#46474d', '#3a3b40'], cream: ['#ece3d0', '#f3ecdc', '#e7dcc6'],
+  beige: ['#cdb99a', '#d8c9b0', '#b5a089', '#b59886', '#c2b39c'], camel: ['#b98a52', '#c49a64', '#a97c50'],
+  brown: ['#6a4630', '#866857', '#5a3c2a', '#7a5640', '#873919', '#4a3226'], navy: ['#1f2c4d', '#162038', '#2a3352', '#1c2a48'],
+  blue: ['#3b73c4', '#2f5fa8', '#4f86d6', '#3a5f8f'], lightblue: ['#a9c8e8', '#9ab5d6', '#c5d9ee', '#9aa5c5'], teal: ['#1f7f7a', '#2a9d98', '#176660'],
+  green: ['#3f8f4f', '#2f6b4a', '#5aa469', '#9fc79a', '#8fbf88'], olive: ['#6b6b34', '#77783c', '#5a5d32'], yellow: ['#e8c53a', '#f3d250', '#f4bb25'],
+  orange: ['#e07b2a', '#d2691e', '#e8903c'], red: ['#c6312f', '#a82020', '#d64541'], burgundy: ['#6f1d2d', '#5a1826', '#7a2436'],
+  pink: ['#e79ab5', '#f2c4d0', '#d98aa0', '#c9a0a0', '#e7b8b0'], purple: ['#7b4f9d', '#5e3d7a', '#a98cc4'],
+};
+const SHADE_LAB = Object.entries(SHADES).flatMap(([id, list]) => list.map((h) => [id, lab(h)]));
+/** The named colour a measured colour looks most like. Gold and silver are never guessed: they are for you to pick. */
 export function nearestColor(hex) {
-  const [r, g, b] = rgb(hex); let best = 'grey', bd = Infinity;
-  for (const c of COLORS) {
-    if (!c.hex) continue;
-    const [R, G, B] = rgb(c.hex), rm = (r + R) / 2;
-    const d = (2 + rm / 256) * (r - R) ** 2 + 4 * (g - G) ** 2 + (2 + (255 - rm) / 256) * (b - B) ** 2;
-    if (d < bd) { bd = d; best = c.id; }
-  }
+  const [L, A, B] = lab(hex); let best = 'grey', bd = Infinity;
+  for (const [id, [l, a2, b2]] of SHADE_LAB) { const d = (L - l) ** 2 + (A - a2) ** 2 + (B - b2) ** 2; if (d < bd) { bd = d; best = id; } }
   return best;
 }
 /** The swatch to draw for an item: its measured colour when known, else its named colour. */

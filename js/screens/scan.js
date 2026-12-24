@@ -3,9 +3,12 @@
 // Photos can also arrive from the phone's own camera app, from the photo library, or shared from another app.
 import { h, fill, icon, toast, titleRow, swatch } from '../ui.js';
 import { save, putPhoto, uid, item, notify, settings, state, today, logWear } from '../db.js';
-import { makeCut, withLook, swapPhoto } from '../cutout.js';
+import { makeCut, withLook, swapPhoto, maskedCut, cutBlob, cutThumb } from '../cutout.js';
+import { readWorn, SIZE as GRID } from '../segment.js';
+import { nameFor } from '../suggest.js';
 import { decode, draw, toBlob, thumbURL, dominantColor, padBox, takenOn } from '../image.js';
-import { scanPhoto, hasKey } from '../ai.js';
+import { scanPhoto, hasKey, tidy } from '../ai.js';
+import { pack, deliver, unpack, forget } from '../sorting.js';
 import { CATEGORIES, CAT, COLOR, nearestColor, OCCASIONS, slotOf } from '../taxonomy.js';
 import { itemForm, blankItem } from '../form.js';
 import { refresh } from '../app.js';
@@ -69,31 +72,81 @@ async function read(job) {
     const date = await takenOn(job.file), alone = jobs.length === 1;
     const src = draw(await decode(job.file), { maxEdge: 2400 }); // the working copy every crop is cut from
     job.file = null; job.thumb = thumbURL(src); tick();
-    let result = null, failed = null;
+    let result = null, failed = null, local = null;
     const seen = pending.found.filter((f) => !f.byHand && f.look !== job.look).map((f) => ({ id: `new-${f.key}`, ...f.data }));
     if (hasKey()) { try { result = await scanPhoto(src, seen); } catch (err) { failed = err.message || 'The photo could not be read.'; } }
     // in a batch (old trip photos, say) a photo with no outfit to read is simply left out; a single photo can still be filled in by hand
     if (hasKey() && !result?.items.length && !alone) { job.state = failed ? 'failed' : 'empty'; job.why = failed; pump(); tick(); return; }
     if (failed && !warned) { warned = true; toast(failed); }
+    // with no key, the photo is read on the phone: which garments, where, their outline and colour (not their finer type or fabric)
+    if (!hasKey()) { try { local = await readWorn(src); } catch { if (!warned) { warned = true; toast('Reading on the phone needs a connection the first time (a 29 MB download).'); } } }
     // only a compressed copy of the photo is kept until saving, so a long batch does not fill the phone's memory
     const look = { blob: await toBlob(src, 0.9), thumb: job.thumb, date, name: '', on: false, several: false };
-    if (result?.items.length) {
-      look.name = result.outfit_name; look.several = result.items.length > 1; look.on = look.several && (result.photo_kind === 'outfit_worn' || Boolean(result.outfit_name));
-      for (const it of result.items) {
-        const box = result.items.length === 1 && result.photo_kind === 'single_item' ? padBox(it.box, src.width, src.height, 0.08) : padBox(it.box, src.width, src.height);
-        const data = { ...blankItem(), name: it.name, category: it.category, type: it.type, colors: it.colors.slice(0, 3), hex: it.primary_hex || dominantColor(src, box), pattern: it.pattern, fabric: it.fabric,
-            seasons: it.seasons, occasions: it.occasions, formality: it.formality, warmth: it.warmth, brand: it.brand };
-        const match = it.existing_id ? (it.existing_id.startsWith('new-') ? { kind: 'batch', key: it.existing_id.slice(4) } : { kind: 'closet', id: it.existing_id }) : guess(data, job.look);
-        pending.found.push({ key: uid(), look: job.look, box, thumb: thumbURL(src, box), include: true, match, answer: null, low: it.confidence === 'low', worn: result.photo_kind === 'outfit_worn', data });
+    if (result?.items.length) absorb(job.look, look, src, result);
+    else if (local?.pieces.length) {
+      look.several = local.pieces.length > 1; look.on = local.worn && look.several;
+      for (const p of local.pieces) {
+        const cut = maskedCut(src, p.mask, GRID, p.box), thumb = cutThumb(cut);
+        const data = { ...blankItem(), name: p.name, category: p.category, type: p.type, colors: p.colors, hex: p.hex };
+        pending.found.push({ key: uid(), look: job.look, box: p.box, thumb, origThumb: thumbURL(src, p.box), cutBlob: await cutBlob(cut), include: true, match: guess(data, job.look), answer: null, onPhone: true, data });
       }
+      if (look.several) look.name = nameFor(local.pieces.map((p) => ({ category: p.category, type: p.type, name: p.name, colors: p.colors })));
     } else {
       if (result && !warned) { warned = true; toast('No clothing was found in one photo. You can still add it by hand.'); }
       const hex = dominantColor(src);
-      pending.found.push({ key: uid(), look: job.look, box: { x: 0, y: 0, w: src.width, h: src.height }, thumb: job.thumb, include: true, match: null, answer: null, byHand: true, data: { ...blankItem(), colors: [nearestColor(hex)], hex } });
+      pending.found.push({ key: uid(), look: job.look, box: { x: 0, y: 0, w: src.width, h: src.height }, thumb: job.thumb, include: alone, match: null, answer: null, byHand: true, data: { ...blankItem(), colors: [nearestColor(hex)], hex } });
     }
     pending.looks[job.look] = look; job.state = 'done';
   } catch { job.state = 'failed'; job.file = null; job.why = 'A photo could not be opened.'; }
   pump(); tick();
+}
+
+/** Files a full reading of one photo (Claude's, live or from a results file): its pieces, and whether it is a look. */
+function absorb(index, look, src, result) {
+  const keys = [];
+  look.name = result.outfit_name; look.several = result.items.length > 1; look.on = look.several && (result.photo_kind === 'outfit_worn' || Boolean(result.outfit_name));
+  for (const it of result.items) {
+    const box = result.items.length === 1 && result.photo_kind === 'single_item' ? padBox(it.box, src.width, src.height, 0.08) : padBox(it.box, src.width, src.height);
+    const data = { ...blankItem(), name: it.name, category: it.category, type: it.type, colors: (it.colors || []).slice(0, 3), hex: it.primary_hex || dominantColor(src, box), pattern: it.pattern, fabric: it.fabric,
+      seasons: it.seasons || [], occasions: it.occasions || [], formality: it.formality, warmth: it.warmth, brand: it.brand || '' };
+    const match = it.existing_id ? (it.existing_id.startsWith('new-') ? { kind: 'batch', key: it.existing_id.slice(4) } : { kind: 'closet', id: it.existing_id }) : guess(data, index);
+    const key = uid(); keys.push(key);
+    pending.found.push({ key, look: index, box, thumb: thumbURL(src, box), include: true, match, answer: null, low: it.confidence === 'low', worn: result.photo_kind === 'outfit_worn', data });
+  }
+  return keys;
+}
+
+/**
+ * Sends the photos now in review to Claude for sorting instead of saving them as read on the phone: they are packed
+ * into one file for the shared folder and wait here until the results come back.
+ */
+async function sendForSorting() {
+  const photos = pending.looks.filter(Boolean).map((l) => ({ blob: l.blob, date: l.date }));
+  if (!photos.length) return;
+  saving = { text: 'Packing the photos', count: '', thumb: pending.looks.find(Boolean)?.thumb }; await refresh();
+  const file = await pack(photos), how = await deliver(file);
+  reset();
+  toast(how === 'downloaded' ? `Saved ${file.name} to your downloads. Put it in the drape-inbox folder on OneDrive.` : how === 'cancelled' ? 'Not sent yet. The photos are waiting: send the file from the Today screen.' : 'Sent. Save it in the drape-inbox folder on OneDrive, then ask Claude to sort your Drape photos.');
+  location.hash = '#/today'; notify();
+}
+
+/** Opens a results file from Claude: every photo it covers goes to the normal review, with its pieces named and matched. */
+export async function importResults(file) {
+  const photos = await unpack(file); // throws with a plain message when the file is the wrong one
+  reset(); pending = { found: [], looks: [], sorted: [] };
+  const made = new Map(); // "photo key:piece number" to the piece's key here, for matches between photos of the batch
+  for (const p of photos) {
+    const src = draw(await decode(p.blob), { maxEdge: 2400 }), index = pending.looks.push(null) - 1, thumb = thumbURL(src);
+    jobs.push({ state: p.result.items.length ? 'done' : 'empty', thumb, look: index });
+    pending.sorted.push(p.key);
+    if (!p.result.items.length) continue;
+    for (const it of p.result.items) if (String(it.existing_id || '').startsWith('batch:')) it.existing_id = made.has(it.existing_id.slice(6)) ? `new-${made.get(it.existing_id.slice(6))}` : '';
+    const result = tidy(p.result, p.w, p.h, src, [...made.values()].map((k) => ({ id: `new-${k}` })));
+    const look = { blob: p.blob, thumb, date: p.date, name: '', on: false, several: false };
+    absorb(index, look, src, result).forEach((k, i) => made.set(`${p.key}:${i}`, k));
+    pending.looks[index] = look;
+  }
+  mode = settle(); location.hash = '#/scan'; refresh();
 }
 
 /** Called whenever the queue changes: updates the camera's tray in place, or moves on once the last photo is read. */
@@ -291,7 +344,7 @@ function reviewView() {
   const ask = h('div', { class: 'card', style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '10px', marginBottom: '12px' } });
   const paintAsk = () => {
     const rough = found.filter((f) => f.worn && f.include && !sameAs(f)).length;
-    ask.hidden = !rough;
+    ask.style.display = rough ? 'grid' : 'none';
     fill(ask, h('div', null, h('p', { style: { fontWeight: 500 } }, `Create clean drawings for the ${rough === 1 ? 'piece' : `${rough} pieces`} from worn photos?`),
         h('p', { class: 'muted small' }, 'Their pictures are cut from photos of you wearing them, so they are rough. A drawing shows the type and colour of the piece; its real photo stays one tap away.')),
       h('div', { class: 'row' },
@@ -304,7 +357,9 @@ function reviewView() {
   const n = found.length, asked = found.filter((f) => sameAs(f)).length, from = outfitsFound ? ` in ${outfitsFound === 1 ? 'one outfit' : `${outfitsFound} outfits`}` : '';
   return h('div', null,
     titleRow('Review', `${n === 1 ? 'One piece' : `${n} pieces`}${from} found. ${asked ? `${asked === 1 ? 'One looks' : `${asked} look`} like something you already have: please check.` : 'Check the names, then save.'}`),
-    !hasKey() && h('p', { class: 'notice', style: { marginBottom: '12px' } }, 'Automatic recognition is off, so fill these in by hand. ', h('a', { class: 'link', href: '#/settings' }, 'Add a Claude API key'), ' and Drape names and sorts each piece for you.'),
+    !hasKey() && !pending.sorted && h('div', { class: 'notice', style: { marginBottom: '12px', display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '8px' } },
+      h('span', null, found.some((f) => f.onPhone) ? 'Read on this phone: the pieces and colours are found, but names and types are rough and fabrics are unknown. Check them, or have Claude sort these photos for full details.' : 'These could not be read on the phone, so fill them in by hand, or have Claude sort the photos.'),
+      h('button', { class: 'btn', style: { justifySelf: 'start' }, onclick: sendForSorting }, 'Send to Claude for sorting')),
     (left || broke.length) ? h('p', { class: 'notice', style: { marginBottom: '12px' } }, [left && `${left === 1 ? 'One photo had' : `${left} photos had`} no outfit to read and ${left === 1 ? 'was' : 'were'} left out.`, broke.length && `${broke.length === 1 ? 'One photo' : `${broke.length} photos`} could not be read${broke[0].why ? `: ${broke[0].why}` : '.'}`].filter(Boolean).join(' ')) : null,
     ask, groups,
     h('div', { class: 'sticky-bar', style: { marginTop: '16px' } },
@@ -328,9 +383,11 @@ async function commit() {
       const d = f.data, id = uid();
       if (!d.name.trim()) d.name = [COLOR[d.colors[0]]?.label, (d.type || CAT[d.category].one).toLowerCase()].filter(Boolean).join(' ');
       await putPhoto(id, await toBlob(draw(src, { box: f.box, maxEdge: 1400 }), 0.9));
-      let rec = { ...d, name: d.name.trim(), id, photo: id, thumb: f.thumb, orig: { photo: id, thumb: f.thumb }, cut: null, look: 'orig', from: f.worn ? 'worn' : 'scan', favorite: false, status: 'clean', createdAt: t-- };
+      const origThumb = f.origThumb || f.thumb;
+      let rec = { ...d, name: d.name.trim(), id, photo: id, thumb: origThumb, orig: { photo: id, thumb: origThumb }, cut: null, look: 'orig', from: f.worn ? 'worn' : f.onPhone ? 'phone' : 'scan', favorite: false, status: 'clean', createdAt: t-- };
       if (f.worn && pending.draw != null) rec.drawAsked = true; // the question was answered here, so the closet does not ask again
-      if (f.worn && pending.draw) rec = withLook(rec, 'draw');
+      if (f.cutBlob) { await putPhoto(`${id}-cut`, f.cutBlob); rec = withLook({ ...rec, cut: { photo: `${id}-cut`, thumb: f.thumb } }, 'cut'); }
+      else if (f.worn && pending.draw) rec = withLook(rec, 'draw');
       else if (cutting) {
         saving = { thumb: f.thumb, text: 'Cutting out the piece', count: fresh > 1 ? `${added + 1} of ${fresh}` : '' }; await refresh();
         // the first cut-out downloads the model; if that fails (offline), the originals are kept and nothing is lost
@@ -374,11 +431,12 @@ async function commit() {
       id = uid(); known.set(set, id); kept++; lastOutfit = id;
       await putPhoto(id, g.photo);
       const occ = OCCASIONS.find((x) => itemIds.every((p) => item(p)?.occasions?.includes(x))) || 'Casual';
-      await save('outfits', { id, name: (g.name || '').trim() || 'Scanned outfit', occasion: occ, itemIds, notes: '', favorite: false, source: 'scan', photo: id, thumb: g.thumb, createdAt: t-- }, { silent: true });
+      await save('outfits', { id, name: (g.name || '').trim() || nameFor(itemIds.map(item).filter(Boolean)) || 'Scanned outfit', occasion: occ, itemIds, notes: '', favorite: false, source: 'scan', photo: id, thumb: g.thumb, createdAt: t-- }, { silent: true });
     }
     for (const day of g.dates) if (day < today()) await logWear(itemIds, id, day);
   }
   outfitId = kept === 1 ? lastOutfit : null;
+  if (pending.sorted) await forget(pending.sorted);
   reset();
   if (cutFailed) toast('Cut-outs could not be made just now, so the original photos were kept.');
   toast(`${added ? `${added === 1 ? 'One piece' : `${added} pieces`} added` : 'No new pieces'}${held ? `, ${held} already owned` : ''}${kept ? `, ${kept === 1 ? 'one outfit' : `${kept} outfits`} saved` : ''}${swapped ? `, ${swapped === 1 ? 'one photo' : `${swapped} photos`} replaced` : ''}`);

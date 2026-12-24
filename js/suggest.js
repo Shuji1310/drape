@@ -121,7 +121,8 @@ export function suggest(ctx = {}, n = 3, must = []) {
 export function nameFor(items) {
   const lead = items.find((i) => slotOf(i) === 'onepiece') || items.find((i) => slotOf(i) === 'top') || items.find((i) => slotOf(i) === 'layer') || items[0];
   const second = items.find((i) => i !== lead && ['bottom', 'shoes'].includes(slotOf(i)));
-  const short = (i) => [COLOR[i.colors?.[0]]?.label, (i.type || i.name).toLowerCase()].filter(Boolean).join(' ');
+  // a piece with no type is called by its name, which already starts with its colour ("Brown top")
+  const short = (i) => { const noun = (i.type || i.name || 'piece').toLowerCase(), colour = COLOR[i.colors?.[0]]?.label; return colour && !noun.startsWith(colour.toLowerCase()) ? `${colour} ${noun}` : noun.charAt(0).toUpperCase() + noun.slice(1); };
   return lead ? [short(lead), second && short(second).toLowerCase()].filter(Boolean).join(' with ') : 'New outfit';
 }
 /** What the closet needs before outfits can be suggested. */
