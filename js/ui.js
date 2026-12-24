@@ -126,7 +126,7 @@ export const swatch = (hex) => h('span', { class: `swatch${hex ? '' : ' multi'}`
 
 // ---- the garment tile, used in the closet grid, pickers and boards
 export function photo(rec, cls = '') {
-  return rec?.thumb ? h('img', { class: `ph ${rec.look === 'cut' ? 'cut ' : ''}${cls}`, src: rec.thumb, alt: rec.name || '', loading: 'lazy', draggable: 'false' }) : h('span', { class: `ph empty ${cls}` });
+  return rec?.thumb ? h('img', { class: `ph ${rec.look === 'cut' || rec.look === 'draw' ? 'cut ' : ''}${cls}`, src: rec.thumb, alt: rec.name || '', loading: 'lazy', draggable: 'false' }) : h('span', { class: `ph empty ${cls}` });
 }
 export function itemTile(it, { href = `#/item/${it.id}`, sub = true, selected = false, onclick } = {}) {
   const worn = wornOf(it.id);

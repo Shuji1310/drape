@@ -179,7 +179,7 @@ textarea.input { height: auto; min-height: 72px; padding: 10px 12px; resize: ver
 /* ---- item detail */
 .detail { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
 .detail-photo { border-radius: var(--radius-card); overflow: hidden; background: var(--raised); border: 1px solid var(--border); aspect-ratio: 4 / 5; }
-.detail-photo img { width: 100%; height: 100%; object-fit: contain; }
+.detail-photo img, .detail-photo canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
 .facts { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
 .facts > div { padding: 12px; border-left: 1px solid var(--rule); min-width: 0; } .facts > div:first-child { border-left: 0; }
 .facts .v { font-size: 20px; line-height: 26px; } .facts .l { color: var(--muted); font-size: 12px; line-height: 16px; }

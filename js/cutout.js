@@ -2,6 +2,7 @@
 // product shot. The model is U²-Net (small version, Apache-2.0) run with onnxruntime-web; nothing is uploaded.
 // The runtime and model (about 20 MB) are fetched the first time a cut-out is made, then kept for offline use.
 import { draw, decode, toBlob, thumbURL } from './image.js';
+import { drawThumb } from './draw.js';
 import { getPhoto, putPhoto, save, state, notify, settings, dropPhotos } from './db.js';
 
 const SIZE = 320, MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225];
@@ -91,8 +92,12 @@ export async function makeCut(it) {
   await putPhoto(id, await cutBlob(r.canvas));
   return { ...it, orig, cut: { photo: id, thumb: cutThumb(r.canvas) } };
 }
-/** The item showing its cut-out ('cut') or its original photo ('orig'). Unchanged when that picture does not exist. */
+/**
+ * The item showing its cut-out ('cut'), its original photo ('orig') or a drawing of it ('draw'). Unchanged when that
+ * picture does not exist. A drawing is made from the piece's type, colour and pattern; the real photo stays stored.
+ */
 export function withLook(it, look) {
+  if (look === 'draw') { const orig = it.orig || { photo: it.photo, thumb: it.thumb }; return { ...it, orig, look, photo: orig.photo, thumb: drawThumb(it) }; }
   const src = look === 'cut' ? it.cut : it.orig;
   return src ? { ...it, look, photo: src.photo, thumb: src.thumb } : it;
 }

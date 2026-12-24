@@ -9,6 +9,7 @@ import { scanPhoto, hasKey } from '../ai.js';
 import { CATEGORIES, CAT, COLOR, nearestColor, OCCASIONS, slotOf } from '../taxonomy.js';
 import { itemForm, blankItem } from '../form.js';
 import { refresh } from '../app.js';
+import { drawThumb } from '../draw.js';
 
 export const immersive = true, manual = true;
 const AT_ONCE = 2;             // photos read at the same time
@@ -236,7 +237,8 @@ function reviewView() {
       if (owned && f.swap == null) f.swap = rough;
       card.className = `card found-card${f.include ? '' : ' off'}`;
       fill(card,
-        h('span', { class: 'tile-ph' }, h('img', { class: 'ph', src: f.thumb, alt: '' })),
+        // once you have said yes to drawings, a worn-photo piece shows the drawing it will get
+        h('span', { class: 'tile-ph' }, h('img', { class: `ph${pending.draw && f.worn && !same ? ' cut' : ''}`, src: pending.draw && f.worn && !same ? drawThumb(d) : f.thumb, alt: '' })),
         h('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '8px', minWidth: 0 } },
           same
             ? [h('div', null, h('p', { style: { fontWeight: 500 } }, `Same as your ${lowerFirst(owned ? same.name : same.data.name) || 'other piece'}?`),
@@ -262,7 +264,7 @@ function reviewView() {
     f.paint = paint; f.card = card; paint();
   }
   // skipping one piece can change what another is compared with, so every card is drawn again
-  function repaint() { for (const f of found) f.paint(); count(); }
+  function repaint() { for (const f of found) f.paint(); count(); paintAsk(); }
 
   // one block per photo: a photo with several pieces is a look, with a header for its name and whether to keep it as an outfit
   const groups = h('div', { class: 'looks' }); let loose = null, outfitsFound = 0;
@@ -285,6 +287,18 @@ function reviewView() {
       h('div', { class: 'found' }, mine.map((f) => f.card))));
   });
   const left = jobs.filter((j) => j.state === 'empty').length, broke = jobs.filter((j) => j.state === 'failed');
+  // pieces cropped from photos of you wearing them have rough pictures: ask, never assume, whether to draw them instead
+  const ask = h('div', { class: 'card', style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '10px', marginBottom: '12px' } });
+  const paintAsk = () => {
+    const rough = found.filter((f) => f.worn && f.include && !sameAs(f)).length;
+    ask.hidden = !rough;
+    fill(ask, h('div', null, h('p', { style: { fontWeight: 500 } }, `Create clean drawings for the ${rough === 1 ? 'piece' : `${rough} pieces`} from worn photos?`),
+        h('p', { class: 'muted small' }, 'Their pictures are cut from photos of you wearing them, so they are rough. A drawing shows the type and colour of the piece; its real photo stays one tap away.')),
+      h('div', { class: 'row' },
+        h('button', { class: 'chip', 'aria-pressed': String(pending.draw === true), onclick: () => { pending.draw = true; repaint(); paintAsk(); } }, 'Yes, draw them'),
+        h('button', { class: 'chip', 'aria-pressed': String(pending.draw === false), onclick: () => { pending.draw = false; repaint(); paintAsk(); } }, 'No, keep the photos')));
+  };
+  paintAsk();
 
   count();
   const n = found.length, asked = found.filter((f) => sameAs(f)).length, from = outfitsFound ? ` in ${outfitsFound === 1 ? 'one outfit' : `${outfitsFound} outfits`}` : '';
@@ -292,7 +306,7 @@ function reviewView() {
     titleRow('Review', `${n === 1 ? 'One piece' : `${n} pieces`}${from} found. ${asked ? `${asked === 1 ? 'One looks' : `${asked} look`} like something you already have: please check.` : 'Check the names, then save.'}`),
     !hasKey() && h('p', { class: 'notice', style: { marginBottom: '12px' } }, 'Automatic recognition is off, so fill these in by hand. ', h('a', { class: 'link', href: '#/settings' }, 'Add a Claude API key'), ' and Drape names and sorts each piece for you.'),
     (left || broke.length) ? h('p', { class: 'notice', style: { marginBottom: '12px' } }, [left && `${left === 1 ? 'One photo had' : `${left} photos had`} no outfit to read and ${left === 1 ? 'was' : 'were'} left out.`, broke.length && `${broke.length === 1 ? 'One photo' : `${broke.length} photos`} could not be read${broke[0].why ? `: ${broke[0].why}` : '.'}`].filter(Boolean).join(' ')) : null,
-    groups,
+    ask, groups,
     h('div', { class: 'sticky-bar', style: { marginTop: '16px' } },
       h('button', { class: 'btn icon-only', 'aria-label': 'Discard this scan', title: 'Discard', onclick: () => { reset(); refresh(); } }, icon('trash')),
       h('button', { class: 'btn', onclick: () => { mode = 'camera'; refresh(); } }, icon('plus'), 'Add photo'),
@@ -315,7 +329,9 @@ async function commit() {
       if (!d.name.trim()) d.name = [COLOR[d.colors[0]]?.label, (d.type || CAT[d.category].one).toLowerCase()].filter(Boolean).join(' ');
       await putPhoto(id, await toBlob(draw(src, { box: f.box, maxEdge: 1400 }), 0.9));
       let rec = { ...d, name: d.name.trim(), id, photo: id, thumb: f.thumb, orig: { photo: id, thumb: f.thumb }, cut: null, look: 'orig', from: f.worn ? 'worn' : 'scan', favorite: false, status: 'clean', createdAt: t-- };
-      if (cutting) {
+      if (f.worn && pending.draw != null) rec.drawAsked = true; // the question was answered here, so the closet does not ask again
+      if (f.worn && pending.draw) rec = withLook(rec, 'draw');
+      else if (cutting) {
         saving = { thumb: f.thumb, text: 'Cutting out the piece', count: fresh > 1 ? `${added + 1} of ${fresh}` : '' }; await refresh();
         // the first cut-out downloads the model; if that fails (offline), the originals are kept and nothing is lost
         try { const made = await makeCut(rec); if (made) rec = withLook(made, 'cut'); } catch { cutting = false; cutFailed = true; }

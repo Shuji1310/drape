@@ -7,6 +7,7 @@ import { suggest, nameFor } from '../suggest.js';
 import { scanPhoto, hasKey } from '../ai.js';
 import { decode } from '../image.js';
 import { makeCut, withLook, swapPhoto } from '../cutout.js';
+import { drawPiece, drawThumb } from '../draw.js';
 import { getDay } from './today.js';
 import { outfitCard } from './outfits.js';
 
@@ -17,7 +18,21 @@ export async function render({ params: [id, edit] }) {
 }
 
 /** Under the photo: switch between the cut-out and the original, or make the cut-out if there is none yet. */
+/** A piece whose picture was cut from a worn photo: ask once whether to show a clean drawing of it instead. */
+function drawQuestion(it) {
+  if (it.from !== 'worn' || it.look === 'draw' || it.drawAsked) return null;
+  return h('div', { class: 'card', style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '10px', width: '100%' } },
+    h('p', null, 'This picture was cut from a photo of you wearing the piece, so it is rough. Create a clean drawing of it instead? The real photo stays one tap away.'),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn primary', onclick: () => save('items', withLook({ ...it, drawAsked: true }, 'draw')) }, 'Create a drawing'),
+      h('button', { class: 'btn', onclick: () => save('items', { ...it, drawAsked: true }) }, 'Keep the photo')));
+}
+
 function lookSwitch(it) {
+  if (it.look === 'draw') return h('button', { class: 'link', onclick: () => save('items', withLook(it, 'orig')) }, 'Show the real photo');
+  if (it.from === 'worn' && it.drawAsked) return h('span', { class: 'row', style: { gap: '16px' } },
+    h('button', { class: 'link', onclick: () => save('items', withLook(it, 'draw')) }, 'Show the drawing'),
+    it.cut && it.orig ? h('button', { class: 'link', onclick: () => save('items', withLook(it, it.look === 'cut' ? 'orig' : 'cut')) }, it.look === 'cut' ? 'Show the original photo' : 'Show the cut-out') : null);
   if (it.cut && it.orig) return h('button', { class: 'link', onclick: () => save('items', withLook(it, it.look === 'cut' ? 'orig' : 'cut')) }, it.look === 'cut' ? 'Show the original photo' : 'Show the cut-out');
   return h('button', { class: 'link', onclick: async (e) => {
     const btn = e.currentTarget; btn.disabled = true; btn.textContent = 'Cutting out';
@@ -53,7 +68,8 @@ async function detailView(it) {
   return h('div', null, backLink('#/closet', 'Closet'),
     h('div', { class: 'detail' },
       h('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '8px', justifyItems: 'start' } },
-        h('div', { class: 'detail-photo', style: { width: '100%' } }, url ? h('img', { src: url, alt: it.name }) : null),
+        h('div', { class: 'detail-photo', style: { width: '100%' } }, it.look === 'draw' ? drawPiece(it) : url ? h('img', { src: url, alt: it.name }) : null),
+        drawQuestion(it),
         h('div', { class: 'row', style: { gap: '16px' } }, lookSwitch(it), replaceLink(it))),
       h('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '16px' } },
         h('div', null, h('h1', null, it.name), h('p', { class: 'sub muted' }, catLabel(it), it.status === 'laundry' ? ' · in the wash' : '')),
@@ -105,6 +121,8 @@ function editView(it) {
       h('button', { class: 'btn primary', onclick: async () => {
         if (!data.name.trim()) return toast('Give it a name first');
         if (data.colors[0] !== it.colors?.[0]) data.hex = COLOR[data.colors[0]]?.hex || data.hex; // a corrected colour replaces the measured one
-        location.hash = `#/item/${it.id}`; await save('items', { ...data, name: data.name.trim() }); toast('Saved');
+        location.hash = `#/item/${it.id}`; const rec = { ...data, name: data.name.trim() };
+        if (rec.look === 'draw') rec.thumb = drawThumb(rec); // the drawing follows the type, colour and pattern just edited
+        await save('items', rec); toast('Saved');
       } }, 'Save')));
 }

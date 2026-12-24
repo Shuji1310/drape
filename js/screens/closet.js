@@ -3,6 +3,7 @@ import { h, fill, icon, titleRow, itemTile, empty, chips, sheet, toast, confirmS
 import { state, save, wornOf, deleteItem, notify } from '../db.js';
 import { CATEGORIES, COLORS, COLOR, FABRICS, PATTERNS, SEASONS, OCCASIONS } from '../taxonomy.js';
 import { loadSample } from '../sample.js';
+import { withLook } from '../cutout.js';
 
 const fresh = () => ({ q: '', cat: 'all', colors: [], fabrics: [], patterns: [], seasons: [], occasions: [], status: null, fav: false, sort: 'new' });
 let F = fresh(), picked = null; // picked: a Set of ids while selecting, else null
@@ -63,7 +64,18 @@ export function render() {
   const selectBtn = h('button', { class: 'btn quiet', onclick: () => { picked = picked ? null : new Set(); paint(); } }, 'Select');
   const head = titleRow('Closet', ' ', selectBtn, filterBtn), sub = head.querySelector('.sub');
   paint();
-  return h('div', null, head, h('div', { class: 'search' }, icon('search'), search), body);
+  return h('div', null, head, roughQuestion(), h('div', { class: 'search' }, icon('search'), search), body);
+}
+
+/** Pieces whose pictures were cut from worn photos and that have not been asked about yet: offer drawings, once. */
+function roughQuestion() {
+  const rough = state.items.filter((i) => i.from === 'worn' && i.look !== 'draw' && !i.drawAsked), n = rough.length;
+  if (!n) return null;
+  const answer = async (yes) => { for (const i of rough) await save('items', yes ? withLook({ ...i, drawAsked: true }, 'draw') : { ...i, drawAsked: true }, { silent: true }); notify(); toast(yes ? `${fmt.plural(n, 'drawing')} created. Each piece still has its real photo.` : 'Kept the photos'); };
+  return h('div', { class: 'card', style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '10px', marginBottom: '12px' } },
+    h('div', null, h('p', { style: { fontWeight: 500 } }, `${n === 1 ? 'One piece has a rough picture' : `${n} pieces have rough pictures`}. Create clean drawings?`),
+      h('p', { class: 'muted small' }, 'These pictures were cut from photos of you wearing the pieces. A drawing shows the type and colour; the real photo stays one tap away on each piece.')),
+    h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: () => answer(true) }, 'Create drawings'), h('button', { class: 'btn', onclick: () => answer(false) }, 'Keep the photos')));
 }
 
 function bulkBar(paint) {
