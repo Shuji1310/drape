@@ -8,6 +8,7 @@ import { scanPhoto, hasKey } from '../ai.js';
 import { decode } from '../image.js';
 import { makeCut, withLook } from '../cutout.js';
 import { getDay } from './today.js';
+import { outfitCard } from './outfits.js';
 
 export async function render({ params: [id, edit] }) {
   const it = item(id);
@@ -63,7 +64,7 @@ async function detailView(it) {
       ideas.length ? h('div', { class: 'grid outfits' }, ideas.map((o) => outfitLink(bodyOrder(o.items), nameFor(o.items), `#/build?items=${o.itemIds.join(',')}`)))
         : h('p', { class: 'muted' }, 'Add a few more pieces and Drape will pair this for you.')),
     saved.length ? h('section', { class: 'section' }, h('div', { class: 'spread' }, h('h2', null, `In ${fmt.plural(saved.length, 'saved outfit')}`)),
-      h('div', { class: 'grid outfits' }, saved.map((o) => outfitLink(bodyOrder(itemsOf(o)), o.name, `#/outfit/${o.id}`)))) : null);
+      h('div', { class: 'grid outfits' }, saved.map((o) => outfitCard(o)))) : null);
 }
 
 function editView(it) {

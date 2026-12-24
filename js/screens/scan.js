@@ -6,7 +6,7 @@ import { save, putPhoto, uid, item, notify, settings, state, today, logWear } fr
 import { makeCut, withLook } from '../cutout.js';
 import { decode, draw, toBlob, thumbURL, dominantColor, padBox, takenOn } from '../image.js';
 import { scanPhoto, hasKey } from '../ai.js';
-import { CATEGORIES, CAT, COLOR, nearestColor, OCCASIONS } from '../taxonomy.js';
+import { CATEGORIES, CAT, COLOR, nearestColor, OCCASIONS, slotOf } from '../taxonomy.js';
 import { itemForm, blankItem } from '../form.js';
 import { refresh } from '../app.js';
 
@@ -324,20 +324,29 @@ async function commit() {
     const id = f.match.kind === 'closet' ? same.id : ids.get(same.key);
     if (id) { ids.set(f.key, id); held++; }
   }
-  // 3. the looks kept as outfits, made of the pieces as they now exist in the closet. The same set of pieces seen in
-  //    several photos is one outfit; a photo from an earlier day also records the day it was worn.
-  const known = new Map(state.outfits.map((x) => [[...x.itemIds].sort().join(), x.id])); let kept = 0, lastOutfit = null;
+  // 3. the looks kept as outfits, made of the pieces as they now exist in the closet. Photos of one outfit are merged:
+  //    the very same pieces, or two or more of the same main pieces on the same day (one photo shows the shoes, another
+  //    the watch). A photo from an earlier day also records the day the outfit was worn.
+  const mainOf = (list) => list.filter((id) => ['top', 'bottom', 'onepiece', 'layer'].includes(slotOf(item(id) || {})));
+  const sets = [];
   for (const o of outfits) {
     const itemIds = [...new Set(found.filter((f) => f.look === o.i && ids.has(f.key)).map((f) => ids.get(f.key)))];
     if (itemIds.length < 2) continue;
-    const set = [...itemIds].sort().join(); let id = known.get(set);
+    const date = o.look.date || null;
+    const same = sets.find((g) => (g.ids.size === itemIds.length && itemIds.every((id) => g.ids.has(id))) || (date && g.dates.has(date) && mainOf(itemIds).filter((id) => g.ids.has(id)).length >= 2));
+    if (same) { itemIds.forEach((id) => same.ids.add(id)); if (date) same.dates.add(date); continue; }
+    sets.push({ ids: new Set(itemIds), dates: new Set(date ? [date] : []), name: o.look.name, photo: o.photo, thumb: o.thumb });
+  }
+  const known = new Map(state.outfits.map((x) => [[...x.itemIds].sort().join(), x.id])); let kept = 0, lastOutfit = null;
+  for (const g of sets) {
+    const itemIds = [...g.ids], set = [...itemIds].sort().join(); let id = known.get(set);
     if (!id) {
       id = uid(); known.set(set, id); kept++; lastOutfit = id;
-      await putPhoto(id, o.photo);
+      await putPhoto(id, g.photo);
       const occ = OCCASIONS.find((x) => itemIds.every((p) => item(p)?.occasions?.includes(x))) || 'Casual';
-      await save('outfits', { id, name: (o.look.name || '').trim() || 'Scanned outfit', occasion: occ, itemIds, notes: '', favorite: false, source: 'scan', photo: id, thumb: o.thumb, createdAt: t-- }, { silent: true });
+      await save('outfits', { id, name: (g.name || '').trim() || 'Scanned outfit', occasion: occ, itemIds, notes: '', favorite: false, source: 'scan', photo: id, thumb: g.thumb, createdAt: t-- }, { silent: true });
     }
-    if (o.look.date && o.look.date < today()) await logWear(itemIds, id, o.look.date);
+    for (const day of g.dates) if (day < today()) await logWear(itemIds, id, day);
   }
   outfitId = kept === 1 ? lastOutfit : null;
   reset();

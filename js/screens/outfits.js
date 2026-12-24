@@ -10,7 +10,8 @@ let occ = 'all';
 export function outfitCard(o, attrs = {}) {
   const items = bodyOrder(itemsOf(o)), worn = outfitWorn(o.id);
   return h(attrs.onclick ? 'button' : 'a', { class: 'outfit-card', href: attrs.onclick ? null : `#/outfit/${o.id}`, ...attrs },
-    board(items), ribbon(items), h('span', { class: 'name clip' }, o.name),
+    // an outfit that came from a photo of you wearing it shows that photo; one built in the app shows its pieces
+    o.thumb ? h('span', { class: 'outfit-photo' }, h('img', { class: 'ph', src: o.thumb, alt: '', loading: 'lazy' })) : board(items), ribbon(items), h('span', { class: 'name clip' }, o.name),
     h('span', { class: 'meta' }, [o.occasion, worn.count ? `worn ${worn.count}×` : 'not worn yet'].filter(Boolean).join(' · ')));
 }
 
