@@ -1,8 +1,8 @@
 // Clean cut-outs: removes a photo's background on the device, so every piece floats on the same tile like a
 // product shot. The model is U²-Net (small version, Apache-2.0) run with onnxruntime-web; nothing is uploaded.
 // The runtime and model (about 20 MB) are fetched the first time a cut-out is made, then kept for offline use.
-import { draw, decode } from './image.js';
-import { getPhoto, putPhoto, save, state, notify } from './db.js';
+import { draw, decode, toBlob, thumbURL } from './image.js';
+import { getPhoto, putPhoto, save, state, notify, settings, dropPhotos } from './db.js';
 
 const SIZE = 320, MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225];
 export const TILE = '#ecebe8'; // the tile colour thumbnails are set on: the same as --raised in the stylesheet
@@ -111,4 +111,20 @@ export async function cutAll(onProgress = () => {}) {
 export async function showOriginals() {
   for (const it of state.items.filter((i) => i.look === 'cut' && i.orig)) await save('items', withLook(it, 'orig'), { silent: true });
   notify();
+}
+
+/**
+ * Replaces a piece's picture with a new one (src is a canvas or bitmap, box the part of it to keep). Everything else
+ * about the piece stays: its name, details, wear history and place in outfits. `from` records what kind of picture
+ * it now has: 'scan' for a piece photographed on its own, 'worn' for one cropped from a photo of it being worn.
+ * Returns { rec, cutFailed }.
+ */
+export async function swapPhoto(it, src, { box = null, from = 'scan', cut = settings.get().cutouts } = {}) {
+  const id = it.orig?.photo || it.photo || it.id, thumb = thumbURL(src, box);
+  await putPhoto(id, await toBlob(draw(src, { box, maxEdge: 1400 }), 0.9));
+  let rec = { ...it, orig: { photo: id, thumb }, cut: null, look: 'orig', photo: id, thumb, from }, cutFailed = false;
+  if (cut) { try { const made = await makeCut(rec); if (made) rec = withLook(made, 'cut'); } catch { cutFailed = true; } }
+  if (!rec.cut && it.cut?.photo && it.cut.photo !== id) await dropPhotos([it.cut.photo]); // the old cut-out no longer matches
+  await save('items', rec, { silent: true });
+  return { rec, cutFailed };
 }

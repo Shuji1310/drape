@@ -1,12 +1,12 @@
 // One piece: its photo, what Drape knows about it, how often it is worn and what it goes with.
 import { h, icon, backLink, toast, confirmSheet, fmt, swatch, board, ribbon, catLabel, bodyOrder } from '../ui.js';
-import { item, state, save, wornOf, photoURL, logWear, deleteItem, itemsOf, getPhoto, today } from '../db.js';
+import { item, state, save, wornOf, photoURL, logWear, deleteItem, itemsOf, getPhoto, today, notify } from '../db.js';
 import { COLOR, FORMALITY, WARMTH, swatchOf } from '../taxonomy.js';
 import { itemForm } from '../form.js';
 import { suggest, nameFor } from '../suggest.js';
 import { scanPhoto, hasKey } from '../ai.js';
 import { decode } from '../image.js';
-import { makeCut, withLook } from '../cutout.js';
+import { makeCut, withLook, swapPhoto } from '../cutout.js';
 import { getDay } from './today.js';
 import { outfitCard } from './outfits.js';
 
@@ -27,6 +27,20 @@ function lookSwitch(it) {
   } }, 'Cut out the background');
 }
 
+/** Under the photo: take or pick a new picture for this piece. Its details, wear history and outfits stay as they are. */
+function replaceLink(it) {
+  const btn = h('button', { class: 'link', onclick: () => input.click() }, 'Replace the photo');
+  const input = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    btn.disabled = true; btn.textContent = 'Replacing the photo';
+    try {
+      const r = await swapPhoto(it, await decode(file));
+      notify(); toast(r.cutFailed ? 'Photo replaced. The cut-out could not be made just now.' : 'Photo replaced');
+    } catch { toast('That photo could not be opened.'); btn.disabled = false; btn.textContent = 'Replace the photo'; }
+  } });
+  return h('span', null, btn, input);
+}
+
 async function detailView(it) {
   const worn = wornOf(it.id), url = await photoURL(it.photo);
   const cpw = it.price && worn.count ? fmt.money(it.price / worn.count) : null;
@@ -40,7 +54,7 @@ async function detailView(it) {
     h('div', { class: 'detail' },
       h('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '8px', justifyItems: 'start' } },
         h('div', { class: 'detail-photo', style: { width: '100%' } }, url ? h('img', { src: url, alt: it.name }) : null),
-        lookSwitch(it)),
+        h('div', { class: 'row', style: { gap: '16px' } }, lookSwitch(it), replaceLink(it))),
       h('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '16px' } },
         h('div', null, h('h1', null, it.name), h('p', { class: 'sub muted' }, catLabel(it), it.status === 'laundry' ? ' · in the wash' : '')),
         h('div', { class: 'row' },

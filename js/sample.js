@@ -66,7 +66,7 @@ export async function loadSample() {
     if (blob) { const pic = await decode(blob); await putPhoto(`${id}-cut`, blob); cut = { photo: `${id}-cut`, thumb: cutThumb(pic) }; }
     const shown = cut && settings.get().cutouts ? cut : orig;
     await save('items', { id, name, category, type, colors: [color], hex, pattern: extra.pattern || 'Solid', fabric, seasons, occasions, formality, warmth, brand: extra.brand || '', size: '', price, notes: '',
-      favorite: Boolean(extra.favorite), status: extra.status || 'clean', orig, cut, look: shown === cut ? 'cut' : 'orig', photo: shown.photo, thumb: shown.thumb, createdAt: t--, sample: file }, { silent: true });
+      favorite: Boolean(extra.favorite), status: extra.status || 'clean', orig, cut, look: shown === cut ? 'cut' : 'orig', from: 'scan', photo: shown.photo, thumb: shown.thumb, createdAt: t--, sample: file }, { silent: true });
     ids[file] = id;
   }
   const oid = [];

@@ -3,7 +3,7 @@
 // Photos can also arrive from the phone's own camera app, from the photo library, or shared from another app.
 import { h, fill, icon, toast, titleRow, swatch } from '../ui.js';
 import { save, putPhoto, uid, item, notify, settings, state, today, logWear } from '../db.js';
-import { makeCut, withLook } from '../cutout.js';
+import { makeCut, withLook, swapPhoto } from '../cutout.js';
 import { decode, draw, toBlob, thumbURL, dominantColor, padBox, takenOn } from '../image.js';
 import { scanPhoto, hasKey } from '../ai.js';
 import { CATEGORIES, CAT, COLOR, nearestColor, OCCASIONS, slotOf } from '../taxonomy.js';
@@ -83,7 +83,7 @@ async function read(job) {
         const data = { ...blankItem(), name: it.name, category: it.category, type: it.type, colors: it.colors.slice(0, 3), hex: it.primary_hex || dominantColor(src, box), pattern: it.pattern, fabric: it.fabric,
             seasons: it.seasons, occasions: it.occasions, formality: it.formality, warmth: it.warmth, brand: it.brand };
         const match = it.existing_id ? (it.existing_id.startsWith('new-') ? { kind: 'batch', key: it.existing_id.slice(4) } : { kind: 'closet', id: it.existing_id }) : guess(data, job.look);
-        pending.found.push({ key: uid(), look: job.look, box, thumb: thumbURL(src, box), include: true, match, answer: null, low: it.confidence === 'low', data });
+        pending.found.push({ key: uid(), look: job.look, box, thumb: thumbURL(src, box), include: true, match, answer: null, low: it.confidence === 'low', worn: result.photo_kind === 'outfit_worn', data });
       }
     } else {
       if (result && !warned) { warned = true; toast('No clothing was found in one photo. You can still add it by hand.'); }
@@ -231,6 +231,9 @@ function reviewView() {
     const card = h('div', { class: 'card found-card' });
     const paint = () => {
       const d = f.data, same = sameAs(f), could = sameAs(f, true), owned = same && f.match.kind === 'closet';
+      // a clean scan of a piece whose picture was cropped from a worn photo is the better picture: offer it, switched on
+      const rough = owned && same.from === 'worn' && !f.worn;
+      if (owned && f.swap == null) f.swap = rough;
       card.className = `card found-card${f.include ? '' : ' off'}`;
       fill(card,
         h('span', { class: 'tile-ph' }, h('img', { class: 'ph', src: f.thumb, alt: '' })),
@@ -240,7 +243,10 @@ function reviewView() {
                 h('p', { class: 'muted small' }, owned ? 'It looks like a piece already in your closet. Unless you say otherwise, it is not added again.' : 'It looks like the same piece as in another photo. Unless you say otherwise, it is saved once.')),
               h('div', { class: 'row' }, h('span', { class: 'match-thumb' }, h('img', { class: 'ph', src: same.thumb, alt: '' })),
                 h('button', { class: 'chip', 'aria-pressed': String(f.answer === 'same'), onclick: () => { f.answer = 'same'; paint(); count(); } }, 'Yes, same piece'),
-                h('button', { class: 'chip', 'aria-pressed': 'false', onclick: () => { f.answer = 'new'; paint(); count(); } }, 'No, add as new'))]
+                h('button', { class: 'chip', 'aria-pressed': 'false', onclick: () => { f.answer = 'new'; paint(); count(); } }, 'No, add as new')),
+              owned && h('label', { class: 'swap' }, h('span', { class: 'switch' }, h('input', { type: 'checkbox', checked: f.swap || null, onchange: (e) => { f.swap = e.target.checked; } }), h('span')),
+                h('span', null, h('span', { style: { fontWeight: 500, display: 'block' } }, rough ? 'Use this cleaner photo for it' : 'Use this photo for it'),
+                  h('span', { class: 'muted small' }, rough ? 'Its current picture was cut from a photo of you wearing it.' : 'Replaces its current picture. Its details and history stay.')))]
             : [h('input', { class: 'input', value: d.name, placeholder: 'Name this piece', 'aria-label': 'Name', oninput: (e) => { d.name = e.target.value; } }),
               h('select', { class: 'input', 'aria-label': 'Category', value: d.category, onchange: (e) => { d.category = e.target.value; } }, CATEGORIES.map((c) => h('option', { value: c.id }, c.label))),
               !f.byHand && h('div', { class: 'row' },
@@ -294,7 +300,8 @@ function reviewView() {
 }
 
 async function commit() {
-  const { found, looks } = pending, ids = new Map(), outfits = []; let added = 0, held = 0, t = Date.now(), outfitId = null;
+  const { found, looks } = pending, ids = new Map(), outfits = []; let added = 0, held = 0, swapped = 0, t = Date.now(), outfitId = null;
+  const swaps = (f) => f.include && f.swap && f.match?.kind === 'closet' && sameAs(f);
   const isNew = (f) => f.include && !sameAs(f), fresh = found.filter(isNew).length;
   let cutting = settings.get().cutouts, cutFailed = false;
   saving = { text: 'Saving to your closet', count: '', thumb: found.find((f) => f.include)?.thumb }; await refresh();
@@ -302,12 +309,12 @@ async function commit() {
   for (const [i, look] of looks.entries()) {
     const mine = found.filter((f) => f.look === i && f.include);
     if (!look || !mine.length) continue;
-    const src = mine.some(isNew) || look.on ? await decode(look.blob) : null;
+    const src = mine.some(isNew) || mine.some(swaps) || look.on ? await decode(look.blob) : null;
     for (const f of mine.filter(isNew)) {
       const d = f.data, id = uid();
       if (!d.name.trim()) d.name = [COLOR[d.colors[0]]?.label, (d.type || CAT[d.category].one).toLowerCase()].filter(Boolean).join(' ');
       await putPhoto(id, await toBlob(draw(src, { box: f.box, maxEdge: 1400 }), 0.9));
-      let rec = { ...d, name: d.name.trim(), id, photo: id, thumb: f.thumb, orig: { photo: id, thumb: f.thumb }, cut: null, look: 'orig', favorite: false, status: 'clean', createdAt: t-- };
+      let rec = { ...d, name: d.name.trim(), id, photo: id, thumb: f.thumb, orig: { photo: id, thumb: f.thumb }, cut: null, look: 'orig', from: f.worn ? 'worn' : 'scan', favorite: false, status: 'clean', createdAt: t-- };
       if (cutting) {
         saving = { thumb: f.thumb, text: 'Cutting out the piece', count: fresh > 1 ? `${added + 1} of ${fresh}` : '' }; await refresh();
         // the first cut-out downloads the model; if that fails (offline), the originals are kept and nothing is lost
@@ -315,6 +322,13 @@ async function commit() {
       }
       await save('items', rec, { silent: true });
       ids.set(f.key, id); added++;
+    }
+    // a piece you already own, photographed again: its picture is replaced, nothing else about it changes
+    for (const f of mine.filter(swaps)) {
+      saving = { thumb: f.thumb, text: 'Replacing the photo', count: '' }; await refresh();
+      const r = await swapPhoto(sameAs(f), src, { box: f.box, from: f.worn ? 'worn' : 'scan', cut: cutting });
+      if (r.cutFailed) { cutting = false; cutFailed = true; }
+      swapped++;
     }
     if (look.on) outfits.push({ i, look, photo: await toBlob(draw(src, { maxEdge: 1600 }), 0.88), thumb: thumbURL(src) });
   }
@@ -351,7 +365,7 @@ async function commit() {
   outfitId = kept === 1 ? lastOutfit : null;
   reset();
   if (cutFailed) toast('Cut-outs could not be made just now, so the original photos were kept.');
-  toast(`${added ? `${added === 1 ? 'One piece' : `${added} pieces`} added` : 'No new pieces'}${held ? `, ${held} already owned` : ''}${kept ? `, ${kept === 1 ? 'one outfit' : `${kept} outfits`} saved` : ''}`);
+  toast(`${added ? `${added === 1 ? 'One piece' : `${added} pieces`} added` : 'No new pieces'}${held ? `, ${held} already owned` : ''}${kept ? `, ${kept === 1 ? 'one outfit' : `${kept} outfits`} saved` : ''}${swapped ? `, ${swapped === 1 ? 'one photo' : `${swapped} photos`} replaced` : ''}`);
   location.hash = outfitId ? `#/outfit/${outfitId}` : kept > 1 ? '#/outfits' : '#/closet';
   notify();
 }

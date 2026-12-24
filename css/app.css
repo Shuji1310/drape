@@ -224,6 +224,8 @@ textarea.input { height: auto; min-height: 72px; padding: 10px 12px; resize: ver
 .look { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr); }
 .look-head { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; align-items: start; }
 .look-photo { display: block; width: 64px; aspect-ratio: 4 / 5; border-radius: 6px; overflow: hidden; background: var(--raised); border: 1px solid var(--border); }
+.swap { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+.swap .switch { margin-top: 2px; }
 .match-thumb { width: 40px; height: 40px; border-radius: 6px; overflow: hidden; background: var(--raised); border: 1px solid var(--border); flex: none; }
 .found-card details { grid-column: 1 / -1; } .found-card summary { color: var(--muted); cursor: pointer; height: 32px; line-height: 32px; }
 @media (min-width: 900px) { .found { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }

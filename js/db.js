@@ -66,6 +66,9 @@ async function dropPhoto(id) { if (!id) return; await tx('photos', 'readwrite', 
 /** Every stored picture a record owns: the one shown, plus an item's original and its cut-out. */
 export const photosOf = (rec) => [...new Set([rec.photo, rec.orig?.photo, rec.cut?.photo].filter(Boolean))];
 
+/** Deletes stored pictures by id (used when a piece's photo is replaced). */
+export async function dropPhotos(ids) { for (const id of ids) await dropPhoto(id); }
+
 // ---- lookups
 export const item = (id) => state.items.find((i) => i.id === id);
 export const outfit = (id) => state.outfits.find((o) => o.id === id);
