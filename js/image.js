@@ -64,3 +64,31 @@ export function padBox(box, sw, sh, pad = 0.04) {
   const x = Math.max(0, box.x - px), y = Math.max(0, box.y - py);
   return { x, y, w: Math.max(8, Math.min(sw, box.x + box.w + px) - x), h: Math.max(8, Math.min(sh, box.y + box.h + py) - y) };
 }
+
+/**
+ * The day a photo was taken, as 'YYYY-MM-DD': from the camera's own record inside a JPEG (EXIF "date taken"),
+ * else from the file's date. Null when neither is known (a frame grabbed from the live camera, for one).
+ */
+export async function takenOn(file) {
+  try {
+    const v = new DataView(await file.slice(0, 262144).arrayBuffer());
+    for (let o = 2; v.getUint16(0) === 0xffd8 && o + 4 < v.byteLength;) {
+      const marker = v.getUint16(o), size = v.getUint16(o + 2);
+      if ((marker & 0xff00) !== 0xff00) break;
+      if (marker === 0xffe1 && v.getUint32(o + 4) === 0x45786966) { // an "Exif" block
+        const t = o + 10, le = v.getUint16(t) === 0x4949, u16 = (p) => v.getUint16(p, le), u32 = (p) => v.getUint32(p, le);
+        const find = (dir, tag) => { for (let i = 0, n = u16(dir); i < n; i++) if (u16(dir + 2 + i * 12) === tag) return dir + 2 + i * 12; return 0; };
+        const text = (e) => { const len = u32(e + 4), p = len > 4 ? t + u32(e + 8) : e + 8; let s = ''; for (let i = 0; i < len - 1; i++) s += String.fromCharCode(v.getUint8(p + i)); return s; };
+        const ifd0 = t + u32(t + 4), sub = find(ifd0, 0x8769);
+        const entry = (sub && find(t + u32(sub + 8), 0x9003)) || find(ifd0, 0x0132); // date taken, else date changed
+        const m = entry && text(entry).match(/^(\d{4}):(\d{2}):(\d{2})/);
+        if (m && m[1] > '1990') return `${m[1]}-${m[2]}-${m[3]}`;
+        break;
+      }
+      o += 2 + size;
+    }
+  } catch { /* not a JPEG, or cut short */ }
+  if (!file.lastModified) return null;
+  const d = new Date(file.lastModified);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}

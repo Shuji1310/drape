@@ -20,12 +20,15 @@ export async function render({ params: [id], path }) {
   if (!tabs.includes(occ)) occ = 'all';
   const list = all.filter((o) => occ === 'all' || o.occasion === occ);
   const newBtn = h('a', { class: 'btn primary', href: '#/build' }, icon('plus'), 'New outfit');
+  // past photos (trips, events): pick many at once and Drape pulls out what you wore in each
+  const picker = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: (e) => { const files = [...e.target.files]; if (files.length) import('./scan.js').then((m) => m.importPhotos(files)); } });
+  const fromPhotos = (label) => h('button', { class: label ? 'btn' : 'btn icon-only', 'aria-label': 'Add outfits from photos', title: 'Add outfits from photos you already have', onclick: () => picker.click() }, icon('image'), label);
   if (!all.length) {
     return h('div', null, titleRow('Outfits', 'None saved yet'),
-      empty(state.items.length ? 'Combine pieces from your closet into outfits you can plan, wear and track.' : 'Outfits are built from the pieces in your closet. Scan a few first.',
-        state.items.length ? newBtn : h('a', { class: 'btn primary', href: '#/scan' }, icon('camera'), 'Scan a piece')));
+      empty(state.items.length ? 'Combine pieces from your closet into outfits, or pick photos of yourself (past trips, events) and Drape pulls out what you wore.' : 'Outfits are built from the pieces in your closet. Scan a few first.',
+        state.items.length ? newBtn : h('a', { class: 'btn primary', href: '#/scan' }, icon('camera'), 'Scan a piece'), fromPhotos('From your photos'), picker));
   }
-  return h('div', null, titleRow('Outfits', `${fmt.plural(all.length, 'outfit')} saved`, newBtn),
+  return h('div', null, titleRow('Outfits', `${fmt.plural(all.length, 'outfit')} saved`, fromPhotos(null), newBtn), picker,
     tabs.length > 2 ? h('div', { class: 'tabs', style: { marginBottom: '12px' } }, tabs.map((t) => h('a', { class: 'chip', href: '#/outfits', 'aria-pressed': String(occ === t), onclick: (e) => { e.preventDefault(); occ = t; import('../app.js').then((m) => m.refresh()); } },
       t === 'all' ? 'All' : t, h('span', { class: 'count' }, t === 'all' ? all.length : all.filter((o) => o.occasion === t).length)))) : null,
     h('div', { class: 'grid outfits' }, list.map((o) => outfitCard(o))));

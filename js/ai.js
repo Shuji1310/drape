@@ -42,6 +42,8 @@ Warmth is 1 to 5: ${WARMTH.map((f, i) => `${i + 1} ${f}`).join(', ')}.`;
 
 const SCAN_SYSTEM = `You catalogue clothes for a personal wardrobe app. The owner photographs either one item (laid flat, on a hanger, held up) or a whole outfit being worn, and the app files each piece in their digital closet, where they later filter by colour, fabric, season and occasion and combine pieces into outfits. Accurate, consistent labels are what make those filters useful.
 
+The photo may also be an everyday or travel picture rather than a deliberate scan. When there are people in it, catalogue what the main subject is wearing (the person the photo is clearly of, usually the largest and most central) and leave everyone else out. If nobody's clothing can be made out (a landscape, a meal, a distant crowd, a face-only close-up), return no_clothing. List only pieces you can see enough of to recognise again; a piece that is mostly hidden is better left out than guessed.
+
 For every separate wearable piece you can see (garments, shoes, bags, jewellery, accessories), return one entry. Skip underwear that is not meant to be seen, and anything that is not worn. A pair of shoes, a pair of earrings or a matching suit worn together is one entry.
 
 ${VOCAB}

@@ -2,9 +2,9 @@
 // background, so you can keep shooting; when you are done, everything found is reviewed and saved in one go.
 // Photos can also arrive from the phone's own camera app, from the photo library, or shared from another app.
 import { h, fill, icon, toast, titleRow, swatch } from '../ui.js';
-import { save, putPhoto, uid, item, notify, settings, state } from '../db.js';
+import { save, putPhoto, uid, item, notify, settings, state, today, logWear } from '../db.js';
 import { makeCut, withLook } from '../cutout.js';
-import { decode, draw, toBlob, thumbURL, dominantColor, padBox } from '../image.js';
+import { decode, draw, toBlob, thumbURL, dominantColor, padBox, takenOn } from '../image.js';
 import { scanPhoto, hasKey } from '../ai.js';
 import { CATEGORIES, CAT, COLOR, nearestColor, OCCASIONS } from '../taxonomy.js';
 import { itemForm, blankItem } from '../form.js';
@@ -65,13 +65,17 @@ function pump() { for (const job of jobs) { if (jobs.filter((j) => j.state === '
 async function read(job) {
   job.state = 'reading';
   try {
+    const date = await takenOn(job.file), alone = jobs.length === 1;
     const src = draw(await decode(job.file), { maxEdge: 2400 }); // the working copy every crop is cut from
     job.file = null; job.thumb = thumbURL(src); tick();
-    let result = null;
+    let result = null, failed = null;
     const seen = pending.found.filter((f) => !f.byHand && f.look !== job.look).map((f) => ({ id: `new-${f.key}`, ...f.data }));
-    if (hasKey()) { try { result = await scanPhoto(src, seen); } catch (err) { if (!warned) { warned = true; toast(err.message || 'The photo could not be read.'); } } }
+    if (hasKey()) { try { result = await scanPhoto(src, seen); } catch (err) { failed = err.message || 'The photo could not be read.'; } }
+    // in a batch (old trip photos, say) a photo with no outfit to read is simply left out; a single photo can still be filled in by hand
+    if (hasKey() && !result?.items.length && !alone) { job.state = failed ? 'failed' : 'empty'; job.why = failed; pump(); tick(); return; }
+    if (failed && !warned) { warned = true; toast(failed); }
     // only a compressed copy of the photo is kept until saving, so a long batch does not fill the phone's memory
-    const look = { blob: await toBlob(src, 0.9), name: '', on: false, several: false };
+    const look = { blob: await toBlob(src, 0.9), thumb: job.thumb, date, name: '', on: false, several: false };
     if (result?.items.length) {
       look.name = result.outfit_name; look.several = result.items.length > 1; look.on = look.several && (result.photo_kind === 'outfit_worn' || Boolean(result.outfit_name));
       for (const it of result.items) {
@@ -87,21 +91,31 @@ async function read(job) {
       pending.found.push({ key: uid(), look: job.look, box: { x: 0, y: 0, w: src.width, h: src.height }, thumb: job.thumb, include: true, match: null, answer: null, byHand: true, data: { ...blankItem(), colors: [nearestColor(hex)], hex } });
     }
     pending.looks[job.look] = look; job.state = 'done';
-  } catch { job.state = 'failed'; job.file = null; if (!warned) { warned = true; toast('One photo could not be opened.'); } }
+  } catch { job.state = 'failed'; job.file = null; job.why = 'A photo could not be opened.'; }
   pump(); tick();
 }
 
 /** Called whenever the queue changes: updates the camera's tray in place, or moves on once the last photo is read. */
+/** Every photo has been read: on to the review, or back to the camera with a word on why nothing was found. */
+function settle() {
+  if (pending?.found.length) return 'review';
+  if (jobs.length) toast(jobs.find((j) => j.state === 'failed')?.why || 'No outfit or clothing could be made out in those photos.');
+  reset();
+  return 'camera';
+}
 function tick() {
   if (mode === 'camera') return paintTray?.();
   if (mode !== 'busy' || saving) return;
   if (!jobs.some(open)) {
-    mode = pending?.found.length ? 'review' : 'camera';
+    mode = settle();
     if (!onScan() && mode === 'review') toast(`${pending.found.length === 1 ? 'One piece is' : `${pending.found.length} pieces are`} ready to review`, { action: 'Review', onAction: () => { location.hash = '#/scan'; } });
   }
   if (onScan()) refresh();
 }
-function finish() { stopCamera(); mode = jobs.some(open) ? 'busy' : pending?.found.length ? 'review' : 'camera'; refresh(); }
+function finish() { stopCamera(); mode = jobs.some(open) ? 'busy' : settle(); refresh(); }
+
+/** Adds photos chosen elsewhere in the app ("From photos" on the Outfits screen) and opens the scan screen to follow them. */
+export function importPhotos(files) { enqueue(files); location.hash = '#/scan'; }
 
 /** Photos shared into Drape from another app wait in a cache the service worker fills; pick them up and queue them. */
 async function takeShared() {
@@ -205,8 +219,10 @@ function busyView() {
 // ---------- review
 const lowerFirst = (t) => (t ? t.charAt(0).toLowerCase() + t.slice(1) : t);
 
+const longDay = (iso) => new Date(`${iso}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+
 function reviewView() {
-  const found = pending.found, list = h('div', { class: 'found' });
+  const found = pending.found;
   const saveBtn = h('button', { class: 'btn primary', onclick: commit });
   const count = () => { const n = found.filter((f) => f.include && !sameAs(f)).length, links = found.filter((f) => f.include && sameAs(f)).length;
     saveBtn.textContent = n ? `Save ${n} to closet` : links ? 'Save' : 'Nothing to save'; saveBtn.disabled = !n && !links; };
@@ -237,26 +253,40 @@ function reviewView() {
             !same && could && h('button', { class: 'link', onclick: () => { f.answer = 'same'; paint(); count(); } }, 'It is the same piece after all'))),
         !same && h('details', { open: f.byHand || null }, h('summary', null, 'All details'), itemForm(d, { compact: true })));
     };
-    f.paint = paint; paint(); list.append(card);
+    f.paint = paint; f.card = card; paint();
   }
   // skipping one piece can change what another is compared with, so every card is drawn again
   function repaint() { for (const f of found) f.paint(); count(); }
 
-  const looks = pending.looks.map((look, i) => ({ look, i })).filter(({ look }) => look.several);
-  const lookRows = looks.map(({ look, i }) => {
+  // one block per photo: a photo with several pieces is a look, with a header for its name and whether to keep it as an outfit
+  const groups = h('div', { class: 'looks' }); let loose = null, outfitsFound = 0;
+  pending.looks.forEach((look, i) => {
+    const mine = found.filter((f) => f.look === i);
+    if (!look || !mine.length) return;
+    if (!look.several) { if (!loose) groups.append(loose = h('div', { class: 'found' })); loose.append(...mine.map((f) => f.card)); return; }
+    loose = null; outfitsFound++;
+    const past = look.date && look.date < today();
     const name = h('input', { class: 'input', value: look.name || '', placeholder: 'Name this outfit', 'aria-label': 'Outfit name', oninput: (e) => { look.name = e.target.value; }, hidden: !look.on });
-    return h('div', { class: 'card', style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '12px' } },
-      h('div', { class: 'set-row' }, h('div', null, h('p', { style: { fontWeight: 500 } }, 'Save this look as an outfit too'), h('p', { class: 'muted small' }, `The ${found.filter((f) => f.look === i).length} pieces from this photo, with the photo itself.`)),
-        h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: look.on || null, 'aria-label': 'Save as outfit', onchange: (e) => { look.on = e.target.checked; name.hidden = !look.on; } }), h('span'))),
-      name);
+    const note = h('p', { class: 'muted small' });
+    const say = () => { note.textContent = !look.on ? `Only the ${mine.length} pieces are saved, not the outfit.` : past ? `Kept as an outfit and logged as worn on ${longDay(look.date)}.` : 'Kept as an outfit, with this photo.'; };
+    say();
+    groups.append(h('section', { class: 'look' },
+      h('div', { class: 'card look-head' }, h('span', { class: 'look-photo' }, h('img', { class: 'ph', src: look.thumb, alt: '' })),
+        h('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '10px', minWidth: 0 } },
+          h('div', { class: 'set-row' }, h('div', null, h('p', { style: { fontWeight: 500 } }, 'Outfit from this photo'), note),
+            h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: look.on || null, 'aria-label': 'Keep as an outfit', onchange: (e) => { look.on = e.target.checked; name.hidden = !look.on; say(); } }), h('span'))),
+          name)),
+      h('div', { class: 'found' }, mine.map((f) => f.card))));
   });
+  const left = jobs.filter((j) => j.state === 'empty').length, broke = jobs.filter((j) => j.state === 'failed');
 
   count();
-  const n = found.length, asked = found.filter((f) => sameAs(f)).length;
+  const n = found.length, asked = found.filter((f) => sameAs(f)).length, from = outfitsFound ? ` in ${outfitsFound === 1 ? 'one outfit' : `${outfitsFound} outfits`}` : '';
   return h('div', null,
-    titleRow('Review', `${n === 1 ? 'One piece' : `${n} pieces`} found. ${asked ? `${asked === 1 ? 'One looks' : `${asked} look`} like something you already have: please check.` : 'Check the names, then save.'}`),
+    titleRow('Review', `${n === 1 ? 'One piece' : `${n} pieces`}${from} found. ${asked ? `${asked === 1 ? 'One looks' : `${asked} look`} like something you already have: please check.` : 'Check the names, then save.'}`),
     !hasKey() && h('p', { class: 'notice', style: { marginBottom: '12px' } }, 'Automatic recognition is off, so fill these in by hand. ', h('a', { class: 'link', href: '#/settings' }, 'Add a Claude API key'), ' and Drape names and sorts each piece for you.'),
-    list, lookRows.length ? h('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '12px', marginTop: '12px' } }, lookRows) : null,
+    (left || broke.length) ? h('p', { class: 'notice', style: { marginBottom: '12px' } }, [left && `${left === 1 ? 'One photo had' : `${left} photos had`} no outfit to read and ${left === 1 ? 'was' : 'were'} left out.`, broke.length && `${broke.length === 1 ? 'One photo' : `${broke.length} photos`} could not be read${broke[0].why ? `: ${broke[0].why}` : '.'}`].filter(Boolean).join(' ')) : null,
+    groups,
     h('div', { class: 'sticky-bar', style: { marginTop: '16px' } },
       h('button', { class: 'btn icon-only', 'aria-label': 'Discard this scan', title: 'Discard', onclick: () => { reset(); refresh(); } }, icon('trash')),
       h('button', { class: 'btn', onclick: () => { mode = 'camera'; refresh(); } }, icon('plus'), 'Add photo'),
@@ -294,18 +324,25 @@ async function commit() {
     const id = f.match.kind === 'closet' ? same.id : ids.get(same.key);
     if (id) { ids.set(f.key, id); held++; }
   }
-  // 3. the looks kept as outfits, made of the pieces as they now exist in the closet
+  // 3. the looks kept as outfits, made of the pieces as they now exist in the closet. The same set of pieces seen in
+  //    several photos is one outfit; a photo from an earlier day also records the day it was worn.
+  const known = new Map(state.outfits.map((x) => [[...x.itemIds].sort().join(), x.id])); let kept = 0, lastOutfit = null;
   for (const o of outfits) {
     const itemIds = [...new Set(found.filter((f) => f.look === o.i && ids.has(f.key)).map((f) => ids.get(f.key)))];
     if (itemIds.length < 2) continue;
-    outfitId = uid();
-    await putPhoto(outfitId, o.photo);
-    const occ = OCCASIONS.find((x) => itemIds.every((id) => item(id)?.occasions?.includes(x))) || 'Casual';
-    await save('outfits', { id: outfitId, name: (o.look.name || '').trim() || 'Scanned outfit', occasion: occ, itemIds, notes: '', favorite: false, source: 'scan', photo: outfitId, thumb: o.thumb, createdAt: Date.now() }, { silent: true });
+    const set = [...itemIds].sort().join(); let id = known.get(set);
+    if (!id) {
+      id = uid(); known.set(set, id); kept++; lastOutfit = id;
+      await putPhoto(id, o.photo);
+      const occ = OCCASIONS.find((x) => itemIds.every((p) => item(p)?.occasions?.includes(x))) || 'Casual';
+      await save('outfits', { id, name: (o.look.name || '').trim() || 'Scanned outfit', occasion: occ, itemIds, notes: '', favorite: false, source: 'scan', photo: id, thumb: o.thumb, createdAt: t-- }, { silent: true });
+    }
+    if (o.look.date && o.look.date < today()) await logWear(itemIds, id, o.look.date);
   }
+  outfitId = kept === 1 ? lastOutfit : null;
   reset();
   if (cutFailed) toast('Cut-outs could not be made just now, so the original photos were kept.');
-  toast(`${added ? `${added === 1 ? 'One piece' : `${added} pieces`} added` : 'Nothing new added'}${held ? `, ${held} already owned` : ''}`);
-  location.hash = outfitId ? `#/outfit/${outfitId}` : '#/closet';
+  toast(`${added ? `${added === 1 ? 'One piece' : `${added} pieces`} added` : 'No new pieces'}${held ? `, ${held} already owned` : ''}${kept ? `, ${kept === 1 ? 'one outfit' : `${kept} outfits`} saved` : ''}`);
+  location.hash = outfitId ? `#/outfit/${outfitId}` : kept > 1 ? '#/outfits' : '#/closet';
   notify();
 }
