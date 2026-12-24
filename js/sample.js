@@ -49,18 +49,21 @@ const dayAgo = (n) => today(new Date(Date.now() - n * 864e5));
 export async function loadSample() {
   const ids = {};
   let t = Date.now();
+  // every picture is requested at once; they are then filed one by one, in order
+  const get = (url) => fetch(url).then((r) => (r.ok ? r.blob() : null)).catch(() => null);
+  const files = new Map(ITEMS.map(([file]) => [file, { photo: get(`sample/${file}.jpg`), cut: get(`sample/cut/${file}.webp`) }]));
   for (const [file, name, category, type, color, fabric, seasons, occasions, formality, warmth, price, extra = {}] of ITEMS) {
-    const res = await fetch(`sample/${file}.jpg`);
-    if (!res.ok) throw new Error('The sample photos could not be loaded. Check your connection and try again.');
-    const bitmap = await decode(await res.blob()), [fx, fy, fw, fh] = extra.crop || [0, 0, 1, 1];
+    const photo = await files.get(file).photo;
+    if (!photo) throw new Error('The sample photos could not be loaded. Check your connection and try again.');
+    const bitmap = await decode(photo), [fx, fy, fw, fh] = extra.crop || [0, 0, 1, 1];
     const box = { x: fx * bitmap.width, y: fy * bitmap.height, w: fw * bitmap.width, h: fh * bitmap.height };
     // the swatch is the colour measured in the photo when it agrees with the label, else the label's own colour
     const seen = dominantColor(bitmap, box), hex = nearestColor(seen) === color ? seen : COLOR[color].hex;
     const id = uid(), orig = { photo: id, thumb: thumbURL(bitmap, box) };
     await putPhoto(id, await toBlob(draw(bitmap, { box, maxEdge: 1400 }), 0.9));
     // the cut-out was made ahead of time with the same on-device model, so the sample loads at once
-    let cut = null; const made = await fetch(`sample/cut/${file}.webp`).catch(() => null);
-    if (made?.ok) { const blob = await made.blob(), pic = await decode(blob); await putPhoto(`${id}-cut`, blob); cut = { photo: `${id}-cut`, thumb: cutThumb(pic) }; }
+    let cut = null; const blob = await files.get(file).cut;
+    if (blob) { const pic = await decode(blob); await putPhoto(`${id}-cut`, blob); cut = { photo: `${id}-cut`, thumb: cutThumb(pic) }; }
     const shown = cut && settings.get().cutouts ? cut : orig;
     await save('items', { id, name, category, type, colors: [color], hex, pattern: extra.pattern || 'Solid', fabric, seasons, occasions, formality, warmth, brand: extra.brand || '', size: '', price, notes: '',
       favorite: Boolean(extra.favorite), status: extra.status || 'clean', orig, cut, look: shown === cut ? 'cut' : 'orig', photo: shown.photo, thumb: shown.thumb, createdAt: t--, sample: file }, { silent: true });

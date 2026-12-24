@@ -63,9 +63,9 @@ onChange(() => { if (state.ready && current && !current.mod.manual) route(true);
 
 load().then(async () => {
   // ?sample opens the app with the sample closet already in it (for trying it out and for automated checks)
-  if (location.search === '?sample' && !state.items.length) await (await import('./sample.js')).loadSample();
   if (!location.hash) history.replaceState(null, '', '#/today');
-  return route();
+  await route();
+  if (location.search === '?sample' && !state.items.length) (await import('./sample.js')).loadSample().catch(() => {}); // the screen redraws when it lands
 });
 
 // Offline shell: only off localhost, so a stale cache never hides a change while developing.
