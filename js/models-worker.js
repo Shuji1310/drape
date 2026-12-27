@@ -1,13 +1,13 @@
-// Runs the picture model away from the screen's own thread. Messages in: { id, model, px } where px holds the RGBA
-// pixels of one 224 x 224 picture. Messages out: { id, vec } or { id, error }, and { got, total } while the model is
-// downloaded the first time.
+// Runs the picture models away from the screen's own thread. Messages in: { id, url, keep, input, dims }.
+// Messages out: { id, out } or { id, error }, and { got, total } while a model is downloaded the first time.
 import * as ort from './vendor/ort/ort.wasm.min.mjs';
 
 ort.env.wasm.wasmPaths = new URL('./vendor/ort/', import.meta.url).href;
 // several threads need a cross-origin-isolated page; plain hosting (GitHub Pages) gets one
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
-const EDGE = 224;
-let loading = null, line = Promise.resolve();
+ort.env.logLevel = 'error';
+const sessions = new Map();
+let line = Promise.resolve();
 
 async function download(url) {
   const res = await fetch(url);
@@ -17,31 +17,33 @@ async function download(url) {
     const { done, value } = await reader.read();
     if (done) break;
     parts.push(value); got += value.length;
-    if (got - said > 1e6) { said = got; self.postMessage({ got, total }); }
+    if (got - said > 1e6 || got === total) { said = got; self.postMessage({ got, total }); }
   }
   // a download cut short must not be kept as if it were the model
   if (total && got !== total) throw new Error('download');
   return new Blob(parts);
 }
-function engine(url) {
-  return loading ||= (async () => {
+async function open(url, keep) {
+  let bytes;
+  if (!keep) { const res = await fetch(url); if (!res.ok) throw new Error('missing'); bytes = await res.arrayBuffer(); } // part of the app itself
+  else {
     let cache = null, blob = null;
     try { cache = await caches.open('drape-models'); blob = await (await cache.match(url))?.blob(); } catch { /* private browsing: nothing is kept */ }
     if (!blob) {
       blob = await download(url);
       try { await cache?.put(url, new Response(blob, { headers: { 'Content-Type': 'application/octet-stream' } })); } catch { /* no room to keep it: it still works this time */ }
     }
-    return ort.InferenceSession.create(await blob.arrayBuffer(), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
-  })().catch((e) => { loading = null; throw e; });
+    bytes = await blob.arrayBuffer();
+  }
+  return ort.InferenceSession.create(bytes, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
 }
-async function look({ id, model, px }) {
+async function work({ id, url, keep, input, dims }) {
   try {
-    const session = await engine(model), n = EDGE * EDGE, input = new Float32Array(3 * n), p = new Uint8ClampedArray(px);
-    for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) input[c * n + i] = p[i * 4 + c] / 127.5 - 1;
-    const out = await session.run({ [session.inputNames[0]]: new ort.Tensor('float32', input, [1, 3, EDGE, EDGE]) });
-    const v = out[session.outputNames[0]].data; let len = 0; for (const x of v) len += x * x; len = Math.sqrt(len);
-    self.postMessage({ id, vec: Float32Array.from(v, (x) => x / len) });
+    if (!sessions.has(url)) sessions.set(url, open(url, keep));
+    const session = await sessions.get(url).catch((e) => { sessions.delete(url); throw e; });
+    const res = await session.run({ [session.inputNames[0]]: new ort.Tensor('float32', input, dims) });
+    self.postMessage({ id, out: Object.fromEntries(session.outputNames.map((n) => [n, { data: Float32Array.from(res[n].data), dims: [...res[n].dims] }])) });
   } catch (e) { self.postMessage({ id, error: String(e?.message || e) }); }
 }
 // one picture after another: the phone has one processor to give
-self.onmessage = (e) => { line = line.then(() => look(e.data)); };
+self.onmessage = (e) => { line = line.then(() => work(e.data)); };

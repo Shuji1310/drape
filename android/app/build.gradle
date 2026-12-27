@@ -1,0 +1,62 @@
+plugins { id 'com.android.application' }
+
+// The app version has one home: ../version.js. 1.9.0 -> versionCode 10900, 1.12.3 -> 11203
+def webRoot = rootDir.parentFile
+def appVersion = (new File(webRoot, 'version.js').text =~ /DRAPE_VERSION = '([\d.]+)'/)[0][1]
+def parts = appVersion.tokenize('.')*.toInteger()
+def appTitle = providers.gradleProperty('appTitle').get()
+
+android {
+    namespace 'io.github.shuji1310.closet'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'io.github.shuji1310.closet' // permanent once it is on Google Play, so it does not carry the name
+        minSdk 26
+        targetSdk 36
+        versionCode parts[0] * 10000 + parts[1] * 100 + parts[2]
+        versionName appVersion
+        resValue 'string', 'app_name', appTitle
+    }
+    signingConfigs {
+        // public key for test builds, so a new test build installs over the old one
+        debug { storeFile file('test.keystore'); storePassword 'android'; keyAlias 'androiddebugkey'; keyPassword 'android' }
+        // the real key is not in this public repo: it comes from two GitHub secrets (.github/workflows/store.yml)
+        upload {
+            if (System.getenv('CLOSET_KEYSTORE')) {
+                storeFile file(System.getenv('CLOSET_KEYSTORE')); storeType 'PKCS12'
+                storePassword System.getenv('CLOSET_KEYSTORE_PASSWORD')
+                keyAlias 'closet'; keyPassword System.getenv('CLOSET_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        debug { applicationIdSuffix '.test'; versionNameSuffix ' test' }
+        release { minifyEnabled false; if (System.getenv('CLOSET_KEYSTORE')) signingConfig signingConfigs.upload }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    androidResources { noCompress += ['onnx', 'jpg', 'webp', 'woff2'] }
+    buildFeatures { resValues true }
+    sourceSets.main.assets.srcDirs = [layout.buildDirectory.dir('web')]
+}
+
+// The app shows the same files as the website, packed inside together with the picture models: it needs no internet.
+def models = new File(rootDir, 'models')
+def copyWeb = tasks.register('copyWeb', Sync) {
+    filteringCharset = 'UTF-8'
+    inputs.property('appTitle', appTitle)
+    from(webRoot) {
+        include 'index.html', 'privacy.html', 'licences.html', 'version.js', 'css/**', 'js/**', 'fonts/**', 'icons/**', 'licences/**', 'models/**', 'sample/**'
+        exclude 'js/vendor/anthropic.js'
+        filesMatching(['*.html', 'js/*.js', 'js/screens/*.js']) { filter { line -> line.replaceAll(/\bDrape\b/, appTitle) } }
+    }
+    from(models) { include '*.onnx'; into 'models' }
+    into layout.buildDirectory.dir('web/www')
+    doFirst { ['namer', 'finder'].each { if (!new File(models, "${it}.onnx").exists()) throw new GradleException("android/models/${it}.onnx is missing: run  node tools/models.mjs") } }
+}
+tasks.named('preBuild') { dependsOn copyWeb }
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.14.0'
+    implementation 'androidx.core:core:1.16.0'
+    implementation 'androidx.activity:activity:1.10.1'
+}

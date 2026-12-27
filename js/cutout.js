@@ -3,36 +3,18 @@
 // The runtime and model (about 20 MB) are fetched the first time a cut-out is made, then kept for offline use.
 import { draw, decode, toBlob, thumbURL } from './image.js';
 import { drawThumb } from './draw.js';
+import { run } from './models.js';
 import { getPhoto, putPhoto, save, state, notify, settings, dropPhotos } from './db.js';
 
 const SIZE = 320, MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225];
 export const TILE = '#ecebe8'; // the tile colour thumbnails are set on: the same as --raised in the stylesheet
-let loading = null;
-
-function engine(model = 'u2netp') {
-  if (loading?.model === model) return loading.p;
-  const p = (async () => {
-    const ort = await import('./vendor/ort/ort.wasm.min.mjs');
-    ort.env.wasm.wasmPaths = new URL('./vendor/ort/', import.meta.url).href;
-    // several threads need a cross-origin-isolated page; plain hosting (GitHub Pages) gets one
-    ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
-    const session = await ort.InferenceSession.create(new URL(`../models/${model}.onnx`, import.meta.url).href, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
-    return { ort, session };
-  })();
-  loading = { model, p };
-  p.catch(() => { if (loading?.p === p) loading = null; });
-  return p;
-}
-
 /** The saliency mask of a picture: SIZE x SIZE values from 0 (background) to 1 (the piece). */
-async function maskOf(src, model) {
-  const { ort, session } = await engine(model);
+async function maskOf(src) {
   const px = draw(src, { width: SIZE, height: SIZE }).getContext('2d').getImageData(0, 0, SIZE, SIZE).data;
   let max = 1; for (let i = 0; i < px.length; i += 4) max = Math.max(max, px[i], px[i + 1], px[i + 2]);
   const n = SIZE * SIZE, input = new Float32Array(3 * n);
   for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) input[c * n + i] = (px[i * 4 + c] / max - MEAN[c]) / STD[c];
-  const out = await session.run({ [session.inputNames[0]]: new ort.Tensor('float32', input, [1, 3, SIZE, SIZE]) });
-  const raw = out[session.outputNames[0]].data;
+  const raw = Object.values(await run('cutter', input, [1, 3, SIZE, SIZE]))[0].data; // the first answer is the finest
   let lo = Infinity, hi = -Infinity; for (let i = 0; i < n; i++) { if (raw[i] < lo) lo = raw[i]; if (raw[i] > hi) hi = raw[i]; }
   const mask = new Float32Array(n), span = hi - lo || 1;
   for (let i = 0; i < n; i++) mask[i] = (raw[i] - lo) / span;
@@ -44,8 +26,8 @@ async function maskOf(src, model) {
  * transparent ground, trimmed to its own outline, and cover is the share of the picture it took up. Returns null when
  * no clear piece was found (nearly nothing, or nearly everything, was kept): the caller then keeps the original.
  */
-export async function cutOut(src, { maxEdge = 1100, model } = {}) {
-  const mask = await maskOf(src, model), W = src.width, H = src.height;
+export async function cutOut(src, { maxEdge = 1100 } = {}) {
+  const mask = await maskOf(src), W = src.width, H = src.height;
   let x0 = SIZE, y0 = SIZE, x1 = -1, y1 = -1, kept = 0;
   for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) if (mask[y * SIZE + x] > 0.5) { kept++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
   const cover = kept / (SIZE * SIZE);

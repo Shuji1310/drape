@@ -1,0 +1,71 @@
+# Builds the Android app and tries it on an emulator. Runs on every push to the "android" branch, or by hand:
+# Actions > Android > Run workflow.
+name: Android
+on:
+  workflow_dispatch:
+  push:
+    branches: [android]
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v5
+        with:
+          path: android/models
+          key: models-${{ hashFiles('tools/models.mjs') }}
+      - run: node tools/models.mjs
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.13'
+      - run: gradle :app:assembleDebug :app:lintDebug --console=plain
+        working-directory: android
+        env:
+          JAVA_HOME: /usr/lib/jvm/temurin-17-jdk-amd64
+      - run: ls -l android/app/build/outputs/apk/debug/ && cat android/app/build/reports/lint-results-debug.txt || true
+      - uses: actions/upload-artifact@v6
+        with:
+          name: closet-test-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          compression-level: 0
+          retention-days: 14
+  try:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            tools
+            sample
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v7
+        with:
+          name: closet-test-apk
+      - run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          disk-size: 6000M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back virtualscene
+          disable-animations: true
+          script: node tools/android-test.mjs app-debug.apk
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: screens
+          path: shots/

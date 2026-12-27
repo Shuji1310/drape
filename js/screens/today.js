@@ -8,6 +8,7 @@ import { styleOutfits, hasKey } from '../ai.js';
 import { loadSample } from '../sample.js';
 import { refresh } from '../app.js';
 import { waitingCard } from '../sorting.js';
+import { inApp } from '../native.js';
 
 let wx, wxAsked = false, ideas = null, ideasKey = '', index = 0, asked = null, asking = false, askText = '';
 
@@ -57,7 +58,7 @@ export function render() {
       pick ? pickCard(pick, count) : h('div', { class: 'card' }, empty('Nothing clean makes a full outfit right now.', h('a', { class: 'btn', href: '#/closet' }, 'Open the closet'))),
       h('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 'var(--gap)' } },
         waitingCard(),
-        stylistCard(ctx, line),
+        !inApp && stylistCard(ctx, line), // the stylist is Claude, which needs a key and the internet
         moreIdeas(Boolean(lead), count),
         waiting.length ? h('div', { class: 'card' }, h('div', { class: 'spread', style: { marginBottom: '10px' } }, h('h2', null, 'Waiting to be worn'), h('span', { class: 'muted small' }, 'Not worn in 45 days or more')),
           h('div', { class: 'strip' }, waiting.map(({ i }) => itemTile(i, { sub: false })))) : null,

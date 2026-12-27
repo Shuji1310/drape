@@ -1,3 +1,7 @@
 .taste-skill/
 node_modules/
 _test/
+android/models/
+android/.gradle/
+android/build/
+android/app/build/

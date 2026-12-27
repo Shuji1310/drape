@@ -2,6 +2,7 @@
 import { load, onChange, state } from './db.js';
 import { h, icon, fill } from './ui.js';
 import { setRefresh } from './app.js';
+import { inApp } from './native.js';
 
 const ROUTES = [
   [/^\/today$/, () => import('./screens/today.js')],
@@ -61,6 +62,13 @@ async function route(keepScroll = false) {
 window.addEventListener('hashchange', () => route(false));
 onChange(() => { if (state.ready && current && !current.mod.manual) route(true); });
 
+// photos shared into the Android app from another app: straight to the scan screen
+if (inApp) {
+  const shared = () => { if (window.DrapeAndroid.hasShared()) location.hash = `#/scan?shared=${Date.now()}`; };
+  window.addEventListener('drape-android', (e) => { if (e.detail.type === 'shared') shared(); });
+  shared();
+}
+
 load().then(async () => {
   // ?sample opens the app with the sample closet already in it (for trying it out and for automated checks)
   if (!location.hash) history.replaceState(null, '', '#/today');
@@ -69,4 +77,4 @@ load().then(async () => {
 });
 
 // Offline shell: only off localhost, so a stale cache never hides a change while developing.
-if ('serviceWorker' in navigator && !['localhost', '127.0.0.1'].includes(location.hostname)) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && !inApp && !['localhost', '127.0.0.1'].includes(location.hostname)) navigator.serviceWorker.register('sw.js').catch(() => {});

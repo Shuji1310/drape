@@ -5,7 +5,9 @@ import { h, fill, icon, toast, titleRow, swatch } from '../ui.js';
 import { save, putPhoto, uid, item, notify, settings, state, today, logWear } from '../db.js';
 import { makeCut, withLook, swapPhoto, maskedCut, cutBlob, cutThumb } from '../cutout.js';
 import { readWorn, SIZE as GRID } from '../segment.js';
-import { classify, about, nameIt, onDownload } from '../classify.js';
+import { classify, about, nameIt } from '../classify.js';
+import { onDownload } from '../models.js';
+import { inApp, takeShared as fromAndroid } from '../native.js';
 import { nameFor } from '../suggest.js';
 import { decode, draw, toBlob, thumbURL, dominantColor, padBox, takenOn } from '../image.js';
 import { scanPhoto, hasKey, tidy } from '../ai.js';
@@ -80,7 +82,7 @@ async function read(job) {
     if (result && !result.items.length && !alone) { job.state = 'empty'; pump(); tick(); return; }
     if (failed && !warned) { warned = true; toast(failed); }
     // with no key, or when Claude could not be reached, the photo is read on the phone
-    if (!result) { try { local = await readHere(src); } catch { if (!warned) { warned = true; toast('Reading on the phone needs a connection the first time, to download it.'); } } }
+    if (!result) { try { local = await readHere(src); } catch { if (!warned) { warned = true; toast('Reading on the phone needs a connection the first time, to download the reader.'); } } }
     if (local?.nothing && !alone) { job.state = 'empty'; pump(); tick(); return; }
     // only a compressed copy of the photo is kept until saving, so a long batch does not fill the phone's memory
     const look = { blob: await toBlob(src, 0.9), thumb: job.thumb, date, name: '', on: false, several: false };
@@ -103,12 +105,10 @@ async function read(job) {
   pump(); tick();
 }
 
-// what the outline of a worn piece may turn out to be: a jacket reads as a "top" and a long coat as a "dress"
-const MAY_BE = { tops: ['tops', 'outerwear'], onepiece: ['onepiece', 'outerwear'], bottoms: ['bottoms'], shoes: ['shoes'], bags: ['bags'], headwear: ['headwear'] };
 /**
  * Reads a photo on the phone, for free. First what the whole photo shows (classify.js): a single piece, laid flat or
- * hanging, is named as it is. Clothes on a person are taken apart into pieces (segment.js, which only understands
- * clothes that are worn) and each piece is named: its type from the photo, its colour from inside its own outline.
+ * hanging, is named as it is. Clothes on a person are taken apart into pieces (segment.js) and each piece is named:
+ * its type from the photo, its colour from inside its own outline where there is one.
  * `nothing` means the photo shows no clothes.
  */
 async function readHere(src) {
@@ -127,9 +127,13 @@ async function readHere(src) {
   const body = worn >= 0.2 ? await readWorn(src).catch((e) => { if (worn >= 0.5) throw e; return null; }) : null;
   if (body?.pieces.length && worn + Math.min(0.3, 3 * body.person) >= 0.5) {
     const pieces = [];
-    for (const p of body.pieces) pieces.push(MAY_BE[p.category]
-      ? full(p, await classify(src, { box: p.box, within: MAY_BE[p.category] }))
-      : { ...p, more: { fabric: p.type === 'Belt' ? 'Leather' : 'Other', ...about(p.category, p.type) } });
+    for (const p of body.pieces) {
+      if (!p.within) { pieces.push({ ...p, more: { fabric: p.type === 'Belt' ? 'Leather' : 'Other', ...about(p.category, p.type) }, low: p.p < 0.85 }); continue; }
+      const r = await classify(src, { box: p.box, within: p.within });
+      if (!p.mask && p.p < 0.8 && r.sure < 0.4) continue; // neither model is convinced there is a bag or a hat here
+      // a piece that fills its crop has its colour named by the model too; else what is inside its outline decides
+      pieces.push(full(p.mask && p.fills < 0.5 ? p : { ...p, colors: [r.color], hex: r.hex }, r));
+    }
     return { worn: true, pieces };
   }
   if (whole.no > 0.5) return { worn: false, pieces: [], nothing: true };
@@ -216,8 +220,8 @@ export function importPhotos(files) { enqueue(files); location.hash = '#/scan'; 
 
 /** Photos shared into Drape from another app wait in a cache the service worker fills; pick them up and queue them. */
 async function takeShared() {
-  let files = [];
-  try {
+  let files = await fromAndroid();
+  if (!inApp) try {
     const cache = await caches.open(SHARED);
     for (const req of await cache.keys()) { const res = await cache.match(req); if (res) files.push(await res.blob()); await cache.delete(req); }
   } catch { /* no cache support: nothing to pick up */ }
@@ -401,8 +405,8 @@ function reviewView() {
   return h('div', null,
     titleRow('Review', `${n === 1 ? 'One piece' : `${n} pieces`}${from} found. ${asked ? `${asked === 1 ? 'One looks' : `${asked} look`} like something you already have: please check.` : 'Check the names, then save.'}`),
     !hasKey() && !pending.sorted && h('div', { class: 'notice', style: { marginBottom: '12px', display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '8px' } },
-      h('span', null, found.some((f) => f.named) ? 'Named on this phone. Types are usually right; fabrics are a good guess, so give them a look. For a second opinion, Claude can sort these photos.' : found.some((f) => f.onPhone) ? 'Read on this phone: the pieces and colours are found, but names and types are rough and fabrics are unknown. Check them, or have Claude sort these photos for full details.' : 'These could not be read on the phone, so fill them in by hand, or have Claude sort the photos.'),
-      h('button', { class: 'btn', style: { justifySelf: 'start' }, onclick: sendForSorting }, 'Send to Claude for sorting')),
+      h('span', null, found.some((f) => f.named) ? `Named on this phone. Types are usually right; fabrics are a good guess, so give them a look.${inApp ? '' : ' For a second opinion, Claude can sort these photos.'}` : found.some((f) => f.onPhone) ? `Read on this phone: the pieces and colours are found, but names and types are rough and fabrics are unknown.${inApp ? ' Please check them.' : ' Check them, or have Claude sort these photos for full details.'}` : `These could not be read on the phone, so fill them in by hand${inApp ? '' : ', or have Claude sort the photos'}.`),
+      !inApp && h('button', { class: 'btn', style: { justifySelf: 'start' }, onclick: sendForSorting }, 'Send to Claude for sorting')),
     (left || broke.length) ? h('p', { class: 'notice', style: { marginBottom: '12px' } }, [left && `${left === 1 ? 'One photo had' : `${left} photos had`} no outfit to read and ${left === 1 ? 'was' : 'were'} left out.`, broke.length && `${broke.length === 1 ? 'One photo' : `${broke.length} photos`} could not be read${broke[0].why ? `: ${broke[0].why}` : '.'}`].filter(Boolean).join(' ')) : null,
     ask, groups,
     h('div', { class: 'sticky-bar', style: { marginTop: '16px' } },

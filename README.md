@@ -6,7 +6,7 @@ A wardrobe app for the phone: scan your clothes with the camera, keep them in a 
 
 - Photos and data stay on your device. Nothing is stored on a server.
 - Background removal runs on the device.
-- Scanned pieces are recognised on the device too, for free: which pieces a photo shows, their type, colour, fabric and pattern. The two models for it (about 90 MB) are downloaded on first use.
+- Scanned pieces are recognised on the device too, for free: which pieces a photo shows, their type, colour, fabric and pattern. The two large models for it (61 and 57 MB) are downloaded when first needed.
 - With your own Claude API key, entered in Settings, Claude reads the photos instead and answers “Ask the stylist”.
 
 Run it locally with `node server.mjs`, then open http://localhost:5195. Add `?sample` to start with the sample closet.

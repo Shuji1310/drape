@@ -4,12 +4,10 @@
 // description that lies closest to the picture is the answer. What a picture cannot show (seasons, occasions, how
 // warm or dressy a piece is) follows from its type and fabric.
 //
-// The model (61 MB) is fetched from Hugging Face the first time and kept on the device. It runs in a worker, so the
-// screen stays responsive, and is let go again after a minute without work.
 import { draw } from './image.js';
 import { COLOR, nearestColor } from './taxonomy.js';
+import { run } from './models.js';
 
-export const MODEL = 'https://huggingface.co/Marqo/marqo-fashionSigLIP/resolve/c56244cc94f92419e8369fa71efdaf403b124ce8/onnx/vision_model_q4.onnx';
 export const EDGE = 224; // the model looks at pictures of this size
 
 const ALL = ['Spring', 'Summer', 'Autumn', 'Winter'], COOL = ['Autumn', 'Winter'], MILD = ['Spring', 'Autumn', 'Winter'], WARM = ['Spring', 'Summer'], DRY = ['Spring', 'Summer', 'Autumn'];
@@ -155,29 +153,12 @@ export function nameIt({ colors, type, fabric, pattern }) {
 }
 
 // ---------- running the model
-let worker = null, idle = null, labels = null, turn = 0;
-const asked = new Map(), watchers = new Set();
-/** Calls back with { got, total } in bytes while the model is being downloaded. Returns a function that stops it. */
-export const onDownload = (fn) => { watchers.add(fn); return () => watchers.delete(fn); };
-
-function stop(reason) { worker?.terminate(); worker = null; for (const a of asked.values()) a.reject(new Error(reason)); asked.clear(); }
-function engine() {
-  clearTimeout(idle);
-  if (worker) return worker;
-  worker = new Worker(new URL('./classify-worker.js', import.meta.url), { type: 'module' });
-  worker.onmessage = ({ data }) => {
-    if (data.total != null) { for (const fn of watchers) fn(data); return; }
-    const a = asked.get(data.id); if (!a) return;
-    asked.delete(data.id); data.error ? a.reject(new Error(data.error)) : a.resolve(data.vec);
-    // the model takes a few hundred MB of memory while loaded: let it go when the work is done
-    if (!asked.size) idle = setTimeout(() => stop('idle'), 60000);
-  };
-  worker.onerror = () => stop('worker');
-  return worker;
-}
-function vectorOf(pixels) {
-  const px = pixels.buffer, id = ++turn;
-  return new Promise((resolve, reject) => { asked.set(id, { resolve, reject }); engine().postMessage({ id, model: MODEL, px }, [px]); });
+let labels = null;
+async function vectorOf(px) {
+  const n = EDGE * EDGE, input = new Float32Array(3 * n);
+  for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) input[c * n + i] = px[i * 4 + c] / 127.5 - 1;
+  const v = Object.values(await run('namer', input, [1, 3, EDGE, EDGE]))[0].data, size = Math.hypot(...v);
+  return v.map((x) => x / size);
 }
 /** The piece on a white square, in its own proportions: the way shops photograph clothes, which the model knows best. */
 function square(src, box) {
@@ -190,6 +171,6 @@ function square(src, box) {
 /** Names the piece in `src` (or in the part of it given by box). Throws when the model cannot be had: offline on first use. */
 export async function classify(src, { box = null, within = null } = {}) {
   labels ||= unpackLabels(await (await fetch(new URL('../models/labels.json', import.meta.url))).json());
-  const picture = square(src, box), px = picture.getContext('2d').getImageData(0, 0, EDGE, EDGE).data, vec = await vectorOf(px.slice());
+  const picture = square(src, box), px = picture.getContext('2d').getImageData(0, 0, EDGE, EDGE).data, vec = await vectorOf(px);
   return { ...decide(vec, labels, { within }), ...colourOf(vec, labels, px) };
 }

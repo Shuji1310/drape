@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Drape privacy</title>
+  <style>
+    body { max-width: 640px; margin: 0 auto; padding: 24px 18px 60px; font: 16px/1.6 "Geist", system-ui, sans-serif; background: #f4f3f1; color: #0a0a0a; }
+    h1 { line-height: 1.15; } h2 { margin-top: 1.8em; font-size: 1.1em; } a { color: #1d5fbf; } li { margin: .4em 0; }
+  </style>
+</head>
+<body>
+  <p><a href="index.html#/settings">← Back</a></p>
+  <h1>Privacy in Drape</h1>
+  <p>Last changed: 27 December 2026</p>
+  <p><strong>In short:</strong> Drape has no account, no ads and no tracking. Your clothes, photos and outfits stay on your device. The developer cannot see them.</p>
+  <h2>What is stored on your device</h2>
+  <p>The photos you add, the pieces and outfits made from them, what you wore and when, and your settings. Nothing of this is sent to the developer or to a server. You can delete single pieces, or everything at once with “Start over” in Settings. Removing the app deletes everything too.</p>
+  <h2>Camera and photos</h2>
+  <p>The camera is only used on the Scan screen, to photograph clothes. From your photo library, Drape only sees the pictures you pick or share with it. If a photo shows people, they are not identified: Drape only looks for clothes. The recognition runs on your device.</p>
+  <h2>The Android app</h2>
+  <p>The app has no permission to use the internet, so it cannot send anything anywhere. Your closet is not part of Google’s backup of your phone. To keep a copy or move to another phone, save a backup file in Settings; where that file goes is up to you, and it contains your photos.</p>
+  <h2>The website</h2>
+  <p>The web version works the same way, with these differences:</p>
+  <ul>
+    <li>It is hosted on GitHub Pages, and downloads its recognition models from Hugging Face the first time. Like any web host, both see your IP address when files are downloaded. Your photos are not sent.</li>
+    <li>If you switch on “Use today’s weather”, your position, rounded to about 10 km, is sent to Open-Meteo to look up the forecast. It is off unless you switch it on.</li>
+    <li>If you enter your own Claude API key, the photos you scan and the list of your clothes are sent to Anthropic to be read, under your own account with them. Without a key, this does not happen.</li>
+  </ul>
+  <h2>Children</h2>
+  <p>Drape collects no personal data from anybody, including children.</p>
+  <h2>Questions</h2>
+  <p>Write to <a href="mailto:smallnestapps@gmail.com">smallnestapps@gmail.com</a>.</p>
+</body>
+</html>
