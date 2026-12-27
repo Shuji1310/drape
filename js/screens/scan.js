@@ -272,12 +272,14 @@ function cameraView() {
       h('button', { class: 'cam-side', onclick: () => native.click(), title: 'Opens the phone’s own camera app, with HDR and night mode' }, icon('camera', 24), 'Phone camera'),
       library, native));
 
-  async function start() {
+  async function start(again = false) {
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('unsupported');
       // ask for the largest picture the sensor gives; the browser settles on the nearest size it has
       stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: facing }, width: { ideal: 4096 }, height: { ideal: 3072 } } });
       track = stream.getVideoTracks()[0]; video.srcObject = stream;
+      // some phones hand over a camera that never sends a picture: ask for it once more
+      const mine = stream; if (!again) setTimeout(() => { if (stream === mine && root.isConnected && !video.videoWidth) { mine.getTracks().forEach((t) => t.stop()); start(true); } }, 4000);
       const caps = track.getCapabilities?.() || {};
       torch.hidden = !caps.torch;
       if (caps.zoom && caps.zoom.max > caps.zoom.min) { zoom.hidden = false; zoom.min = caps.zoom.min; zoom.max = Math.min(caps.zoom.max, 5); zoom.step = caps.zoom.step || 0.1; zoom.value = track.getSettings().zoom || caps.zoom.min; }

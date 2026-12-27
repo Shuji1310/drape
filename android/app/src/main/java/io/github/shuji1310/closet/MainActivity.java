@@ -44,7 +44,6 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Shows the packed web app and gives it what a web page inside an app cannot do itself: the camera, choosing and
@@ -58,7 +57,7 @@ public class MainActivity extends ComponentActivity {
     private WebView web;
     private ValueCallback<Uri[]> filePicker;
     private PermissionRequest liveCamera;
-    private boolean asking;
+    private boolean asking, allowed;
     private Uri photo;
     /** Photos another app shared: first waiting, then handed to the page by number under /shared/. */
     private final List<Uri> waiting = new ArrayList<>(), handed = new ArrayList<>();
@@ -92,12 +91,7 @@ public class MainActivity extends ComponentActivity {
             .addPathHandler("/shared/", this::sharedPhoto)
             .build();
         web.setWebViewClient(new WebViewClient() {
-            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-                WebResourceResponse a = assets.shouldInterceptRequest(r.getUrl());
-                // a page that shuts itself off from other sites may use several processor cores, where the web view allows it
-                if (a != null) a.setResponseHeaders(Map.of("Cross-Origin-Opener-Policy", "same-origin", "Cross-Origin-Embedder-Policy", "require-corp", "Cross-Origin-Resource-Policy", "same-origin"));
-                return a;
-            }
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return assets.shouldInterceptRequest(r.getUrl()); }
             // Only our own pages open here, so nothing foreign can ever reach the bridge below.
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 if (HOST.equals(r.getUrl().getHost())) return false;
@@ -142,7 +136,12 @@ public class MainActivity extends ComponentActivity {
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); if (receive(i)) send("shared", null); }
     @Override protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out); web.saveState(out); }
     @Override protected void onPause() { super.onPause(); web.onPause(); }
-    @Override protected void onResume() { super.onResume(); web.onResume(); }
+    @Override protected void onResume() {
+        super.onResume();
+        web.onResume();
+        // the answer to the camera question arrives while the app is still paused, and a camera started then stays black
+        if (allowed) { allowed = false; web.postDelayed(() -> { if (liveCamera != null) liveCamera.grant(liveCamera.getResources()); liveCamera = null; }, 200); }
+    }
     @Override protected void onDestroy() { closeSave(false); web.destroy(); super.onDestroy(); }
 
     /** Keep the page clear of the status bar, the gesture bar, the camera hole and the keyboard. */
@@ -202,8 +201,7 @@ public class MainActivity extends ComponentActivity {
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code, names, results);
         boolean ok = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
-        if (code == ASK_CAMERA_LIVE) asking = false;
-        if (code == ASK_CAMERA_LIVE && liveCamera != null) { if (ok) liveCamera.grant(liveCamera.getResources()); else liveCamera.deny(); liveCamera = null; }
+        if (code == ASK_CAMERA_LIVE) { asking = false; allowed = ok; if (!ok && liveCamera != null) { liveCamera.deny(); liveCamera = null; } }
         if (code == ASK_CAMERA_APP) { if (ok) takePhoto(); else picked(null); }
     }
 
