@@ -117,7 +117,7 @@ export function decide(vec, labels, { within = null } = {}) {
   // most clothes are plain; stitching and panels on shoes and bags are easily taken for a pattern; and jewellery,
   // belts and glasses have none to speak of
   const plain = ['shoes', 'bags', 'headwear'].includes(category) ? 4 : TUNE.solid;
-  const pattern = ['jewellery', 'accessories'].includes(category) && !['Scarf', 'Tie', 'Socks'].includes(type) ? 'Solid' : chances(vec, labels.patterns, TUNE.pattern, (p) => (p === 'Solid' ? plain : 0))[0].key;
+  const pattern = ['jewellery', 'accessories'].includes(category) && !['Scarf', 'Tie', 'Socks'].includes(type) ? 'Solid' : chances(vec, labels.patterns, TUNE.pattern, (p) => (p === 'Solid' ? plain : p === 'Animal' ? -1.5 : 0))[0].key;
   // how much the picture looks like no piece of clothing at all
   const no = labels.other ? chances(vec, { ...labels.types, ...labels.other }, TUNE.type).filter((r) => r.key in labels.other).reduce((s, r) => s + r.p, 0) : 0;
   const scene = labels.scene ? Object.fromEntries(chances(vec, labels.scene, TUNE.type).map((r) => [r.key, r.p])) : null;

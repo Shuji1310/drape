@@ -32,7 +32,14 @@ const js = (code) => new Promise((resolve, reject) => {
   ws.send(JSON.stringify({ id: k, method: 'Runtime.evaluate', params: { expression: `(async()=>{${code}})()`, awaitPromise: true, returnByValue: true, userGesture: true } }));
 });
 const until = async (cond, seconds) => { for (let i = 0; i < seconds * 2; i++) { if (await js(`return Boolean(${cond})`)) return true; await wait(500); } return false; };
-function screenXml() { sh('uiautomator dump /sdcard/u.xml'); return sh('cat /sdcard/u.xml'); }
+function screenXml() {
+  for (let i = 0; ; i++) {
+    sh('uiautomator dump /sdcard/u.xml'); const xml = sh('cat /sdcard/u.xml');
+    // the emulator's own home screen likes to freeze under load and then covers the app with a question
+    const b = /resource-id="android:id\/aerr_(?:wait|close)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(xml); if (!b || i > 4) return xml;
+    sh(`input tap ${(+b[1] + +b[3]) / 2} ${(+b[2] + +b[4]) / 2}`); execFileSync('sleep', ['1']);
+  }
+}
 function tapText(re) {
   const node = screenXml().match(/<node [^>]*>/g)?.find((x) => re.test(x)), b = node && /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node);
   if (!b) return false;
@@ -40,7 +47,7 @@ function tapText(re) {
 }
 const start = async () => { sh(`am start -W -n ${ACT}`); await attach(); await until('document.querySelector("h1")', 40); await wait(800); };
 const again = async () => { ws.close(); sh(`am force-stop ${PKG}`); await start(); };
-const part = async (name, fn) => { try { await fn(); } catch (e) { check(name, false, e.message); shot(`failed-${name.replace(/\W+/g, '-')}`); } };
+const part = async (name, fn) => { screenXml(); try { await fn(); } catch (e) { check(name, false, e.message); shot(`failed-${name.replace(/\W+/g, '-')}`); } };
 const CARDS = `[...document.querySelectorAll('.found-card')].map(c => (c.querySelector('input.input')?.value || c.innerText.split('\\n')[0]) + ' / ' + [...c.querySelectorAll('.chip.static,.pill')].map(e => e.innerText).join(', '))`;
 const FILE = `const F = async (f) => new File([await (await fetch('sample/' + f + '.jpg')).blob()], f + '.jpg', { type: 'image/jpeg', lastModified: Date.now() });`;
 
@@ -53,6 +60,9 @@ await part('start', async () => {
   check('no internet permission', !/android\.permission\.INTERNET/.test(sh(`dumpsys package ${PKG}`)));
   check('nothing about keys, weather or Claude', !/claude|api key|weather|onedrive|hugging/i.test(await js('location.hash = "#/settings"; await new Promise(r => setTimeout(r, 900)); return document.querySelector("#screen").innerText')));
   shot('settings');
+});
+await part('speed', async () => {
+  console.log('      ', JSON.stringify(await js(`const M = await import('./js/models.js'); const t = [performance.now()]; const mark = () => t.push(performance.now()); const r = await fetch(M.MODELS.namer); const b = await r.arrayBuffer(); mark(); const go = async (m, d) => { await M.run(m, new Float32Array(d.reduce((a, x) => a * x)), d); mark(); }; await go('namer', [1, 3, 224, 224]); await go('namer', [1, 3, 224, 224]); await go('cutter', [1, 3, 320, 320]); await go('cutter', [1, 3, 320, 320]); await go('outline', [1, 256, 256, 3]); await go('finder', [1, 3, 512, 336]); await go('finder', [1, 3, 512, 336]); const names = ['reading the 61 MB file (' + b.byteLength + ')', 'namer, first', 'namer', 'cutter, first', 'cutter', 'outline, first', 'finder, first', 'finder']; return Object.fromEntries(names.map((n, i) => [n, Math.round(t[i + 1] - t[i]) + ' ms']));`)));
 });
 await part('single piece', async () => {
   await js(`${FILE} window.t0 = performance.now(); const s = await import('./js/screens/scan.js'); s.importPhotos([await F('sweater-brown'), await F('handbag-yellow')]);`);
@@ -72,6 +82,7 @@ await part('shared photo', async () => {
   for (const f of ['tee', 'boots']) sh(`content call --uri content://media --method scan_file --arg /sdcard/Pictures/${f}.jpg`); await wait(2500);
   const row = sh('content query --uri content://media/external/images/media --projection _id:_display_name'), pic = /_id=(\d+), _display_name=tee\.jpg/.exec(row)?.[1];
   sh(`am start -a android.intent.action.SEND -t image/jpeg --eu android.intent.extra.STREAM content://media/external/images/media/${pic} --grant-read-uri-permission -n ${ACT}`);
+  console.log('      ', sh('logcat -d -s Closet').split('\n').slice(-6).join('\n       '));
   check('a photo shared from another app is read', await until('document.querySelector(".found-card")', 60), [pic, ...await js(`return ${CARDS}`)]); shot('shared');
   await js(`document.querySelector('[aria-label="Discard this scan"]')?.click()`);
 });
@@ -103,6 +114,7 @@ await part('backup', async () => {
 });
 await part('back button', async () => { await js(`location.hash = '#/closet'; await new Promise(r => setTimeout(r, 600)); document.querySelector('a[href^="#/item"]').click(); await new Promise(r => setTimeout(r, 900));`); shot('item'); sh('input keyevent BACK'); await wait(900); check('back goes back', (await js('return location.hash')) === '#/closet'); });
 check('no page errors', errors.length === 0, errors.slice(0, 4));
-const crash = sh(`logcat -d -b crash | grep ${PKG}`); check('no crash', !crash.includes(PKG), crash.slice(0, 400));
+const crash = sh('logcat -d -b crash').split('\n').filter((l) => l.includes(PKG)); check('no crash', !crash.length, crash.slice(0, 5));
+console.log('app log:', sh('logcat -d -s Closet').split('\n').slice(0, 30).join('\n'));
 console.log(sh(`dumpsys meminfo ${PKG} | grep -E "TOTAL PSS|TOTAL:"`).trim());
 console.log(bad ? `${bad} FAILED` : 'all good'); process.exit(bad ? 1 : 0);

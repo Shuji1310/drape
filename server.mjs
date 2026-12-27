@@ -50,6 +50,9 @@ const server = createServer(async (req, res) => {
   // never serve dot-files or dot-folders
   if (file.slice(root.length).split(sep).some((part) => part.startsWith('.'))) return send(res, 404, 'Not found');
 
+  // the two large models live with the Android project; the website fetches them from Hugging Face instead
+  if (/^\/models\/(namer|finder)\.onnx$/.test(pathname)) file = join(root, 'android', pathname);
+
   try {
     let info = await stat(file);
     if (info.isDirectory()) {
@@ -75,5 +78,5 @@ const server = createServer(async (req, res) => {
 });
 
 server.listen(port, () => {
-  console.log(`Shqipe is running:  http://localhost:${port}`);
+  console.log(`Drape is running:  http://localhost:${port}`);
 });
