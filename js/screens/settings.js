@@ -16,10 +16,10 @@ export async function render() {
 
   const key = h('input', { class: 'input', id: 'api-key', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: 'sk-ant-…', value: s.apiKey });
   const model = h('select', { class: 'input', id: 'model', value: s.model }, MODELS.map((m) => h('option', { value: m.id }, `${m.label} · ${m.note}`)));
-  const status = h('p', { class: 'hint', role: 'status' }, s.apiKey ? 'A key is saved on this device.' : 'No key saved: pieces are filled in by hand.');
+  const status = h('p', { class: 'hint', role: 'status' }, s.apiKey ? 'A key is saved on this device.' : 'No key saved: photos are read on this phone.');
   const saveKey = async (test) => {
     settings.set({ apiKey: key.value.trim(), model: model.value });
-    if (!key.value.trim()) { status.textContent = 'Key removed. Pieces are filled in by hand.'; return; }
+    if (!key.value.trim()) { status.textContent = 'Key removed. Photos are read on this phone.'; return; }
     if (!test) { status.textContent = 'Saved on this device.'; return; }
     status.textContent = 'Checking the key with Claude';
     try { await testKey(); status.textContent = 'The key works. Scans will now be read automatically.'; } catch (err) { status.textContent = err.message; }
@@ -40,9 +40,11 @@ export async function render() {
         h('p', { class: 'hint' }, 'Create one at platform.claude.com. It is kept only on this device, and photos go straight from here to Anthropic when you scan. Each scan costs about a cent or two on your Anthropic account.')),
       h('div', { class: 'field' }, h('label', { for: 'model' }, 'Model'), model, h('p', { class: 'hint' }, 'Opus reads fabric and fine detail best. Opus 5.6 needs standard 30-day data retention on the Anthropic account.')),
       h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: () => saveKey(true) }, 'Save and test'), h('button', { class: 'btn', onclick: () => saveKey(false) }, 'Save')), status),
-    section('Without a key', 'Drape still reads photos of you wearing an outfit on this phone: it finds the pieces, their outline and colour. For full names, fabrics and duplicates, send photos to Claude from the scan review: you save one file to OneDrive, Claude sorts it on the computer, and you import the results here.',
+    section('Without a key', 'Drape reads your photos on this phone, free and without uploading them: which pieces they show, then the type, colour, fabric and pattern of each. For a second opinion, send photos to Claude from the scan review: you save one file to OneDrive, Claude sorts it on the computer, and you import the results here.',
+      row('Name pieces on this phone', 'Downloads 61 MB with the first scan, then works offline. Off: pieces get rough names, and fabrics stay blank.',
+        h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: s.naming || null, 'aria-label': 'Name pieces on this phone', onchange: (e) => settings.set({ naming: e.target.checked }) }), h('span'))),
       waitingCard() || row('No photos are waiting', 'Photos you send for sorting are listed here until their results are imported.', null),
-      h('p', { class: 'hint' }, 'Reading on the phone uses a free model (about 29 MB, downloaded once), for personal use only.')),
+      h('p', { class: 'hint' }, 'Finding the pieces in a photo uses another free model (about 29 MB, downloaded once), for personal use only.')),
     section('Photos', 'A cut-out removes the background of each piece, so everything in your closet sits on the same clean tile. It is done on this device: no photo is uploaded for it. The original is always kept.',
       row('Clean cut-outs', 'For new scans and every piece already here. The first use downloads about 20 MB, once.',
         h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: s.cutouts || null, 'aria-label': 'Clean cut-outs', onchange: async (e) => {

@@ -116,7 +116,7 @@ export async function deleteOutfit(id, silent = false) {
 
 // ---- preferences
 const KEY = 'drape.settings';
-const DEFAULTS = { apiKey: '', model: 'claude-opus-5-6', weather: false, currency: 'EUR', place: null, cutouts: true };
+const DEFAULTS = { apiKey: '', model: 'claude-opus-5-6', weather: false, currency: 'EUR', place: null, cutouts: true, naming: true };
 export const settings = {
   get() { try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { return { ...DEFAULTS }; } },
   set(patch) { localStorage.setItem(KEY, JSON.stringify({ ...this.get(), ...patch })); emit(); },

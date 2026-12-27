@@ -66,7 +66,7 @@ const SHADES = {
   blue: ['#3b73c4', '#2f5fa8', '#4f86d6', '#3a5f8f'], lightblue: ['#a9c8e8', '#9ab5d6', '#c5d9ee', '#9aa5c5'], teal: ['#1f7f7a', '#2a9d98', '#176660'],
   green: ['#3f8f4f', '#2f6b4a', '#5aa469', '#9fc79a', '#8fbf88'], olive: ['#6b6b34', '#77783c', '#5a5d32'], yellow: ['#e8c53a', '#f3d250', '#f4bb25'],
   orange: ['#e07b2a', '#d2691e', '#e8903c'], red: ['#c6312f', '#a82020', '#d64541'], burgundy: ['#6f1d2d', '#5a1826', '#7a2436'],
-  pink: ['#e79ab5', '#f2c4d0', '#d98aa0', '#c9a0a0', '#e7b8b0'], purple: ['#7b4f9d', '#5e3d7a', '#a98cc4'],
+  pink: ['#e79ab5', '#f2c4d0', '#d98aa0', '#c9a0a0', '#e7b8b0', '#fb6786', '#ee4f8b', '#ff69b4'], purple: ['#7b4f9d', '#5e3d7a', '#a98cc4'],
 };
 const SHADE_LAB = Object.entries(SHADES).flatMap(([id, list]) => list.map((h) => [id, lab(h)]));
 /** The named colour a measured colour looks most like. Gold and silver are never guessed: they are for you to pick. */

@@ -2,7 +2,7 @@
 // people wearing clothes) marks every pixel as hat, top, trousers, skirt, dress, shoe, bag, scarf, belt, sunglasses,
 // skin or background. From that Drape knows which pieces are in the photo, where they are, their exact outline
 // (so each is cut out as the garment alone, without the body) and their colour. It cannot tell a shirt from a
-// sweater, or name a fabric: those stay for you to fill in, or for a fuller reading by Claude.
+// sweater, or name a fabric: js/classify.js does that, piece by piece.
 //
 // The model (about 29 MB) is fetched from Hugging Face the first time and kept on the device. Its licence
 // (NVIDIA SegFormer) allows non-commercial use only.
@@ -109,5 +109,5 @@ async function parse(src) {
   }
   // a photo counts as "someone wearing an outfit" when skin or hair shows beside a garment, or two main garments are found
   const main = pieces.filter((p) => ['tops', 'bottoms', 'onepiece'].includes(p.category)).length;
-  return { worn: pieces.length > 0 && (person > 0.004 || main >= 2), pieces };
+  return { worn: pieces.length > 0 && (person > 0.004 || main >= 2), person, pieces };
 }

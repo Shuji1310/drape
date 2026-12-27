@@ -5,6 +5,7 @@ import { h, fill, icon, toast, titleRow, swatch } from '../ui.js';
 import { save, putPhoto, uid, item, notify, settings, state, today, logWear } from '../db.js';
 import { makeCut, withLook, swapPhoto, maskedCut, cutBlob, cutThumb } from '../cutout.js';
 import { readWorn, SIZE as GRID } from '../segment.js';
+import { classify, about, nameIt, onDownload } from '../classify.js';
 import { nameFor } from '../suggest.js';
 import { decode, draw, toBlob, thumbURL, dominantColor, padBox, takenOn } from '../image.js';
 import { scanPhoto, hasKey, tidy } from '../ai.js';
@@ -76,19 +77,20 @@ async function read(job) {
     const seen = pending.found.filter((f) => !f.byHand && f.look !== job.look).map((f) => ({ id: `new-${f.key}`, ...f.data }));
     if (hasKey()) { try { result = await scanPhoto(src, seen); } catch (err) { failed = err.message || 'The photo could not be read.'; } }
     // in a batch (old trip photos, say) a photo with no outfit to read is simply left out; a single photo can still be filled in by hand
-    if (hasKey() && !result?.items.length && !alone) { job.state = failed ? 'failed' : 'empty'; job.why = failed; pump(); tick(); return; }
+    if (result && !result.items.length && !alone) { job.state = 'empty'; pump(); tick(); return; }
     if (failed && !warned) { warned = true; toast(failed); }
-    // with no key, the photo is read on the phone: which garments, where, their outline and colour (not their finer type or fabric)
-    if (!hasKey()) { try { local = await readWorn(src); } catch { if (!warned) { warned = true; toast('Reading on the phone needs a connection the first time (a 29 MB download).'); } } }
+    // with no key, or when Claude could not be reached, the photo is read on the phone
+    if (!result) { try { local = await readHere(src); } catch { if (!warned) { warned = true; toast('Reading on the phone needs a connection the first time, to download it.'); } } }
+    if (local?.nothing && !alone) { job.state = 'empty'; pump(); tick(); return; }
     // only a compressed copy of the photo is kept until saving, so a long batch does not fill the phone's memory
     const look = { blob: await toBlob(src, 0.9), thumb: job.thumb, date, name: '', on: false, several: false };
     if (result?.items.length) absorb(job.look, look, src, result);
     else if (local?.pieces.length) {
       look.several = local.pieces.length > 1; look.on = local.worn && look.several;
       for (const p of local.pieces) {
-        const cut = maskedCut(src, p.mask, GRID, p.box), thumb = cutThumb(cut);
-        const data = { ...blankItem(), name: p.name, category: p.category, type: p.type, colors: p.colors, hex: p.hex };
-        pending.found.push({ key: uid(), look: job.look, box: p.box, thumb, origThumb: thumbURL(src, p.box), cutBlob: await cutBlob(cut), include: true, match: guess(data, job.look), answer: null, onPhone: true, data });
+        const cut = p.mask && maskedCut(src, p.mask, GRID, p.box), whole = thumbURL(src, p.box);
+        const data = { ...blankItem(), name: p.name, category: p.category, type: p.type, colors: p.colors, hex: p.hex, ...p.more };
+        pending.found.push({ key: uid(), look: job.look, box: p.box, thumb: cut ? cutThumb(cut) : whole, origThumb: whole, cutBlob: cut ? await cutBlob(cut) : null, include: true, match: guess(data, job.look), answer: null, onPhone: true, named: Boolean(p.more), low: p.low, data });
       }
       if (look.several) look.name = nameFor(local.pieces.map((p) => ({ category: p.category, type: p.type, name: p.name, colors: p.colors })));
     } else {
@@ -99,6 +101,40 @@ async function read(job) {
     pending.looks[job.look] = look; job.state = 'done';
   } catch { job.state = 'failed'; job.file = null; job.why = 'A photo could not be opened.'; }
   pump(); tick();
+}
+
+// what the outline of a worn piece may turn out to be: a jacket reads as a "top" and a long coat as a "dress"
+const MAY_BE = { tops: ['tops', 'outerwear'], onepiece: ['onepiece', 'outerwear'], bottoms: ['bottoms'], shoes: ['shoes'], bags: ['bags'], headwear: ['headwear'] };
+/**
+ * Reads a photo on the phone, for free. First what the whole photo shows (classify.js): a single piece, laid flat or
+ * hanging, is named as it is. Clothes on a person are taken apart into pieces (segment.js, which only understands
+ * clothes that are worn) and each piece is named: its type from the photo, its colour from inside its own outline.
+ * `nothing` means the photo shows no clothes.
+ */
+async function readHere(src) {
+  if (!settings.get().naming) return readWorn(src);
+  let whole = null;
+  try { whole = await classify(src); } catch {
+    if (!warned) { warned = true; toast('Naming pieces needs a connection the first time, to download it. Names are rough for now.'); }
+    return readWorn(src);
+  }
+  const full = (p, r) => {
+    const { category, type, fabric, pattern } = r;
+    return { ...p, category, type, name: nameIt({ colors: p.colors, type, fabric, pattern }), more: { fabric, pattern, ...about(category, type, fabric) }, low: r.sure < 0.5 };
+  };
+  const { worn, several } = whole.scene;
+  // a slight chance that someone is wearing it: skin and hair in the photo settle the question
+  const body = worn >= 0.2 ? await readWorn(src).catch((e) => { if (worn >= 0.5) throw e; return null; }) : null;
+  if (body?.pieces.length && worn + Math.min(0.3, 3 * body.person) >= 0.5) {
+    const pieces = [];
+    for (const p of body.pieces) pieces.push(MAY_BE[p.category]
+      ? full(p, await classify(src, { box: p.box, within: MAY_BE[p.category] }))
+      : { ...p, more: { fabric: p.type === 'Belt' ? 'Leather' : 'Other', ...about(p.category, p.type) } });
+    return { worn: true, pieces };
+  }
+  if (whole.no > 0.5) return { worn: false, pieces: [], nothing: true };
+  const piece = full({ colors: [whole.color], hex: whole.hex, box: { x: 0, y: 0, w: src.width, h: src.height } }, whole);
+  return { worn: false, pieces: [{ ...piece, low: piece.low || several > 0.6 }] };
 }
 
 /** Files a full reading of one photo (Claude's, live or from a results file): its pieces, and whether it is a look. */
@@ -166,6 +202,13 @@ function tick() {
   }
   if (onScan()) refresh();
 }
+// the first reading downloads the model: say so, and how far it is
+let fetched = null;
+onDownload(({ got, total }) => {
+  const now = got < total ? `${Math.round(got / 1e6)} of ${Math.round(total / 1e6)} MB, only this once` : null;
+  if (now === fetched) return;
+  fetched = now; if (mode === 'busy' && onScan()) refresh();
+});
 function finish() { stopCamera(); mode = jobs.some(open) ? 'busy' : settle(); refresh(); }
 
 /** Adds photos chosen elsewhere in the app ("From photos" on the Outfits screen) and opens the scan screen to follow them. */
@@ -263,8 +306,8 @@ async function shoot(video) {
 
 function busyView() {
   const total = jobs.length, read = jobs.filter((j) => !open(j)).length, last = [...jobs].reverse().find((j) => j.thumb);
-  const text = saving ? saving.text : !total ? 'Opening the shared photos' : hasKey() ? 'Reading your photos' : 'Preparing your photos';
-  const count = saving ? saving.count : total > 1 ? `${Math.min(read + 1, total)} of ${total}` : '';
+  const text = saving ? saving.text : !total ? 'Opening the shared photos' : fetched ? 'Getting the clothes reader' : 'Reading your photos';
+  const count = saving ? saving.count : fetched || (total > 1 ? `${Math.min(read + 1, total)} of ${total}` : '');
   const thumb = saving?.thumb || last?.thumb;
   return h('div', { class: 'busy', style: { minHeight: '100dvh', alignContent: 'center' } },
     thumb ? h('img', { src: thumb, alt: '' }) : null, h('div', { class: 'bar' }), h('h1', { style: { fontSize: '16px' } }, text), count && h('p', { class: 'muted' }, count));
@@ -358,7 +401,7 @@ function reviewView() {
   return h('div', null,
     titleRow('Review', `${n === 1 ? 'One piece' : `${n} pieces`}${from} found. ${asked ? `${asked === 1 ? 'One looks' : `${asked} look`} like something you already have: please check.` : 'Check the names, then save.'}`),
     !hasKey() && !pending.sorted && h('div', { class: 'notice', style: { marginBottom: '12px', display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '8px' } },
-      h('span', null, found.some((f) => f.onPhone) ? 'Read on this phone: the pieces and colours are found, but names and types are rough and fabrics are unknown. Check them, or have Claude sort these photos for full details.' : 'These could not be read on the phone, so fill them in by hand, or have Claude sort the photos.'),
+      h('span', null, found.some((f) => f.named) ? 'Named on this phone. Types are usually right; fabrics are a good guess, so give them a look. For a second opinion, Claude can sort these photos.' : found.some((f) => f.onPhone) ? 'Read on this phone: the pieces and colours are found, but names and types are rough and fabrics are unknown. Check them, or have Claude sort these photos for full details.' : 'These could not be read on the phone, so fill them in by hand, or have Claude sort the photos.'),
       h('button', { class: 'btn', style: { justifySelf: 'start' }, onclick: sendForSorting }, 'Send to Claude for sorting')),
     (left || broke.length) ? h('p', { class: 'notice', style: { marginBottom: '12px' } }, [left && `${left === 1 ? 'One photo had' : `${left} photos had`} no outfit to read and ${left === 1 ? 'was' : 'were'} left out.`, broke.length && `${broke.length === 1 ? 'One photo' : `${broke.length} photos`} could not be read${broke[0].why ? `: ${broke[0].why}` : '.'}`].filter(Boolean).join(' ')) : null,
     ask, groups,
