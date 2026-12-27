@@ -62,7 +62,7 @@ await part('start', async () => {
   shot('settings');
 });
 await part('speed', async () => {
-  console.log('      ', JSON.stringify(await js(`const M = await import('./js/models.js'); const t = [performance.now()]; const mark = () => t.push(performance.now()); const r = await fetch(M.MODELS.namer); const b = await r.arrayBuffer(); mark(); const go = async (m, d) => { await M.run(m, new Float32Array(d.reduce((a, x) => a * x)), d); mark(); }; await go('namer', [1, 3, 224, 224]); await go('namer', [1, 3, 224, 224]); await go('cutter', [1, 3, 320, 320]); await go('cutter', [1, 3, 320, 320]); await go('outline', [1, 256, 256, 3]); await go('finder', [1, 3, 512, 336]); await go('finder', [1, 3, 512, 336]); const names = ['reading the 61 MB file (' + b.byteLength + ')', 'namer, first', 'namer', 'cutter, first', 'cutter', 'outline, first', 'finder, first', 'finder']; return Object.fromEntries(names.map((n, i) => [n, Math.round(t[i + 1] - t[i]) + ' ms']));`)));
+  console.log('      ', JSON.stringify(await js(`const M = await import('./js/models.js'); const t = [performance.now()]; const mark = () => t.push(performance.now()); const r = await fetch(M.MODELS.namer); const b = await r.arrayBuffer(); mark(); const go = async (m, d) => { await M.run(m, new Float32Array(d.reduce((a, x) => a * x)), d); mark(); }; await go('namer', [1, 3, 224, 224]); await go('namer', [1, 3, 224, 224]); await go('cutter', [1, 3, 320, 320]); await go('cutter', [1, 3, 320, 320]); await go('outline', [1, 256, 256, 3]); await go('finder', [1, 3, 512, 336]); await go('finder', [1, 3, 512, 336]); const names = ['reading the 61 MB file (' + b.byteLength + ')', 'namer, first', 'namer', 'cutter, first', 'cutter', 'outline, first', 'finder, first', 'finder']; return { 'several cores': self.crossOriginIsolated, ...Object.fromEntries(names.map((n, i) => [n, Math.round(t[i + 1] - t[i]) + ' ms'])) };`)));
 });
 await part('single piece', async () => {
   await js(`${FILE} window.t0 = performance.now(); const s = await import('./js/screens/scan.js'); s.importPhotos([await F('sweater-brown'), await F('handbag-yellow')]);`);
@@ -81,6 +81,7 @@ await part('shared photo', async () => {
   adb('push', 'sample/tee-navy.jpg', '/sdcard/Pictures/tee.jpg'); adb('push', 'sample/boots-black.jpg', '/sdcard/Pictures/boots.jpg');
   for (const f of ['tee', 'boots']) sh(`content call --uri content://media --method scan_file --arg /sdcard/Pictures/${f}.jpg`); await wait(2500);
   const row = sh('content query --uri content://media/external/images/media --projection _id:_display_name'), pic = /_id=(\d+), _display_name=tee\.jpg/.exec(row)?.[1];
+  sh(`pm grant ${PKG} android.permission.READ_MEDIA_IMAGES`);
   sh(`am start -a android.intent.action.SEND -t image/jpeg --eu android.intent.extra.STREAM content://media/external/images/media/${pic} --grant-read-uri-permission -n ${ACT}`);
   console.log('      ', sh('logcat -d -s Closet').split('\n').slice(-6).join('\n       '));
   check('a photo shared from another app is read', await until('document.querySelector(".found-card")', 60), [pic, ...await js(`return ${CARDS}`)]); shot('shared');
@@ -90,7 +91,7 @@ await part('choose photos', async () => {
   await js(`location.hash = '#/closet'; await new Promise(r => setTimeout(r, 500)); location.hash = '#/scan'; await new Promise(r => setTimeout(r, 1200));`);
   await wait(1500); shot('camera-permission');
   check('camera permission asked', tapText(/permission_allow_foreground_only_button"/)); await wait(3500); shot('camera');
-  check('live camera runs', await js('const v = document.querySelector("video"); return !!v && v.videoWidth > 0'), await js('const v = document.querySelector("video"); return v ? v.videoWidth + "x" + v.videoHeight + " still photos: " + ("ImageCapture" in window) : "no video"'));
+  check('live camera runs', await until('document.querySelector("video")?.videoWidth > 0', 15), await js('const v = document.querySelector("video"); return v ? v.videoWidth + "x" + v.videoHeight + " still photos: " + ("ImageCapture" in window) : "no video"'));
   await js(`document.querySelector('.shutter').click()`); check('shutter takes a photo', await until('document.querySelector(".cam-tray:not([hidden])") || document.querySelector(".found-card")', 20)); await wait(500); shot('camera-photo');
   await js(`(await import('./js/screens/scan.js')).leave(); location.hash = '#/closet';`); await again();
   await js(`location.hash = '#/scan'; await new Promise(r => setTimeout(r, 1500)); [...document.querySelectorAll('.cam-side')].find(b => /Photos/.test(b.innerText)).click();`); await wait(5000); shot('picker');

@@ -6,6 +6,7 @@ import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
@@ -43,6 +44,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Shows the packed web app and gives it what a web page inside an app cannot do itself: the camera, choosing and
@@ -56,6 +58,7 @@ public class MainActivity extends ComponentActivity {
     private WebView web;
     private ValueCallback<Uri[]> filePicker;
     private PermissionRequest liveCamera;
+    private boolean asking;
     private Uri photo;
     /** Photos another app shared: first waiting, then handed to the page by number under /shared/. */
     private final List<Uri> waiting = new ArrayList<>(), handed = new ArrayList<>();
@@ -89,7 +92,12 @@ public class MainActivity extends ComponentActivity {
             .addPathHandler("/shared/", this::sharedPhoto)
             .build();
         web.setWebViewClient(new WebViewClient() {
-            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return assets.shouldInterceptRequest(r.getUrl()); }
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                WebResourceResponse a = assets.shouldInterceptRequest(r.getUrl());
+                // a page that shuts itself off from other sites may use several processor cores, where the web view allows it
+                if (a != null) a.setResponseHeaders(Map.of("Cross-Origin-Opener-Policy", "same-origin", "Cross-Origin-Embedder-Policy", "require-corp", "Cross-Origin-Resource-Policy", "same-origin"));
+                return a;
+            }
             // Only our own pages open here, so nothing foreign can ever reach the bridge below.
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 if (HOST.equals(r.getUrl().getHost())) return false;
@@ -116,10 +124,12 @@ public class MainActivity extends ComponentActivity {
                 if (!ours) { r.deny(); return; }
                 if (has(Manifest.permission.CAMERA)) { r.grant(r.getResources()); return; }
                 if (liveCamera != null) liveCamera.deny();
-                liveCamera = r;
-                requestPermissions(new String[] { Manifest.permission.CAMERA }, ASK_CAMERA_LIVE);
+                liveCamera = r; // the answer goes to the latest request: Android drops a second question while the first is open
+                if (!asking) { asking = true; requestPermissions(new String[] { Manifest.permission.CAMERA }, ASK_CAMERA_LIVE); }
             }
             @Override public void onPermissionRequestCanceled(PermissionRequest r) { if (r == liveCamera) liveCamera = null; }
+            // while the camera starts there is nothing to show; the web view's own picture is a grey play button
+            @Override public Bitmap getDefaultVideoPoster() { return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888); }
         });
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() { if (web.canGoBack()) web.goBack(); else moveTaskToBack(true); }
@@ -192,6 +202,7 @@ public class MainActivity extends ComponentActivity {
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code, names, results);
         boolean ok = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+        if (code == ASK_CAMERA_LIVE) asking = false;
         if (code == ASK_CAMERA_LIVE && liveCamera != null) { if (ok) liveCamera.grant(liveCamera.getResources()); else liveCamera.deny(); liveCamera = null; }
         if (code == ASK_CAMERA_APP) { if (ok) takePhoto(); else picked(null); }
     }

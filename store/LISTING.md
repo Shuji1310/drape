@@ -1,12 +1,12 @@
 # Google Play page
 
-Copy these into Play Console. NAME stands for the name in `android/gradle.properties` (`appTitle`). The pictures are in this folder; `node tools/store-images.mjs` makes them again from the real app.
+Copy these into Play Console. The name in the app itself is `appTitle` in `android/gradle.properties`. The pictures are in this folder; `node tools/store-images.mjs` makes them again from the real app.
 
 ## Name and text
 
 **App name** (max 30)
 
-    NAME: Wardrobe & Outfits
+    Drape: Wardrobe & Outfits
 
 **Short description** (max 80)
 
@@ -16,7 +16,7 @@ Copy these into Play Console. NAME stands for the name in `android/gradle.proper
 
     Know what you own, and what to wear today.
 
-    NAME turns your clothes into a tidy closet on your phone. Take a photo of a piece, or of yourself in an outfit, and it is named, sorted and cut out for you.
+    Drape turns your clothes into a tidy closet on your phone. Take a photo of a piece, or of yourself in an outfit, and it is named, sorted and cut out for you.
 
     SCAN YOUR CLOTHES
     • Photograph one piece, or a whole outfit at once

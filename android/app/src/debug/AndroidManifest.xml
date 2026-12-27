@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Test build only: the emulator test hands over a gallery photo from the command line, which cannot pass on the
+     one-time permission a real gallery app gives. The store version does not ask for this. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+</manifest>

@@ -15,6 +15,11 @@ export function draw(src, { maxEdge = Infinity, box = null, width = null, height
   const k = Math.min(1, maxEdge / Math.max(b.w, b.h));
   const canvas = document.createElement('canvas');
   canvas.width = width || Math.max(1, Math.round(b.w * k)); canvas.height = height || Math.max(1, Math.round(b.h * k));
+  // shrink a lot, and some browsers skip pixels: a knit turns into spots. Halving step by step gives everyone the same picture
+  if (b.w > canvas.width * 2 && b.h > canvas.height * 2) {
+    const half = draw(src, { box: b, width: Math.max(canvas.width, Math.round(b.w / 2)), height: Math.max(canvas.height, Math.round(b.h / 2)) });
+    return draw(half, { width: canvas.width, height: canvas.height });
+  }
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); // a transparent PNG becomes white, not black, as JPEG
   ctx.imageSmoothingQuality = 'high';
