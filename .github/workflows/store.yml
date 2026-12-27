@@ -1,14 +1,17 @@
 # Builds the signed file for the Play Store and checks that exact file on an emulator.
-# Start it by hand: Actions > Store build > Run workflow. It does not upload anything to Google.
+# Start it by pushing a tag like store-1.9.0, or by hand: Actions > Store build > Run workflow. It does not upload
+# anything to Google.
 # Needs two repository secrets, ANDROID_KEYSTORE (the key file as base64) and ANDROID_KEYSTORE_PASSWORD, and the key's
 # public fingerprint in android/upload-key.sha256.
 name: Store build
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    tags: ['store-*']
 permissions:
   contents: read
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
