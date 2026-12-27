@@ -19,7 +19,7 @@ async function attach() {
       const page = (await (await fetch('http://127.0.0.1:9222/json')).json()).find((p) => p.type === 'page' && p.url.includes('appassets'));
       ws = new WebSocket(page.webSocketDebuggerUrl);
       await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
-      ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id) calls.get(m.id)?.(m); else if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text); else if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push(JSON.stringify(m.params.args.map((a) => a.value || a.description))); };
+      ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id) calls.get(m.id)?.(m); else if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text); else if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'warning') console.log('       page says:', m.params.args.map((a) => a.value || a.description).join(' ')); else if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push(JSON.stringify(m.params.args.map((a) => a.value || a.description))); };
       ws.send(JSON.stringify({ id: ++id, method: 'Runtime.enable' }));
       return;
     } catch { await wait(1500); }
@@ -47,7 +47,8 @@ function tapText(re) {
 }
 const start = async () => { sh(`am start -W -n ${ACT}`); await attach(); await until('document.querySelector("h1")', 40); await wait(800); };
 const again = async () => { ws.close(); sh(`am force-stop ${PKG}`); await start(); };
-const part = async (name, fn) => { screenXml(); try { await fn(); } catch (e) { check(name, false, e.message); shot(`failed-${name.replace(/\W+/g, '-')}`); } };
+const ONLY = (process.env.ONLY || '').split(',').filter(Boolean);
+const part = async (name, fn) => { if (ONLY.length && !ONLY.includes(name)) return; screenXml(); try { await fn(); } catch (e) { check(name, false, e.message); shot(`failed-${name.replace(/\W+/g, '-')}`); } };
 const CARDS = `[...document.querySelectorAll('.found-card')].map(c => (c.querySelector('input.input')?.value || c.innerText.split('\\n')[0]) + ' / ' + [...c.querySelectorAll('.chip.static,.pill')].map(e => e.innerText).join(', '))`;
 const FILE = `const F = async (f) => new File([await (await fetch('sample/' + f + '.jpg')).blob()], f + '.jpg', { type: 'image/jpeg', lastModified: Date.now() });`;
 
@@ -85,7 +86,8 @@ await part('shared photo', async () => {
   sh(`am start -a android.intent.action.SEND -t image/jpeg --eu android.intent.extra.STREAM content://media/external/images/media/${pic} --grant-read-uri-permission -n ${ACT}`);
   console.log('      ', sh('logcat -d -s Closet').split('\n').slice(-6).join('\n       '));
   check('a photo shared from another app is read', await until('document.querySelector(".found-card")', 60), [pic, ...await js(`return ${CARDS}`)]); shot('shared');
-  await js(`document.querySelector('[aria-label="Discard this scan"]')?.click()`);
+  // the test build's extra permission goes again: the store version does not have it, and a permission can change how photos open
+  ws.close(); sh(`pm revoke ${PKG} android.permission.READ_MEDIA_IMAGES`); await start();
 });
 await part('choose photos', async () => {
   await js(`location.hash = '#/closet'; await new Promise(r => setTimeout(r, 500)); location.hash = '#/scan'; await new Promise(r => setTimeout(r, 1200));`);
@@ -94,12 +96,13 @@ await part('choose photos', async () => {
   console.log('      ', await js(`const v = document.querySelector('video'), t = v?.srcObject?.getVideoTracks()[0]; return JSON.stringify({ stream: !!v?.srcObject, state: t?.readyState, muted: t?.muted, size: t?.getSettings?.().width, text: document.querySelector('.cam-msg')?.innerText })`));
   check('live camera runs', await until('document.querySelector("video")?.videoWidth > 0', 15), await js('const v = document.querySelector("video"); return v ? v.videoWidth + "x" + v.videoHeight + " still photos: " + ("ImageCapture" in window) : "no video"'));
   await js(`document.querySelector('.shutter').click()`); check('shutter takes a photo', await until('document.querySelector(".cam-tray:not([hidden])") || document.querySelector(".found-card")', 20)); await wait(500); shot('camera-photo');
-  await js(`(await import('./js/screens/scan.js')).leave(); location.hash = '#/closet';`); await again();
+  await js(`(await import('./js/screens/scan.js')).leave(); location.hash = '#/closet';`); await again(); sh('logcat -c');
   await js(`location.hash = '#/scan'; await new Promise(r => setTimeout(r, 1500)); [...document.querySelectorAll('.cam-side')].find(b => /Photos/.test(b.innerText)).click();`); await wait(5000); shot('picker');
   await js(`window.said = []; new MutationObserver(() => { const t = document.querySelector('#toasts').innerText; if (t) said.push(t); }).observe(document.querySelector('#toasts'), { childList: true, subtree: true });`);
   const some = tapText(/Photo taken|icon_thumbnail"|content-desc="[^"]*(boots|tee)/i); await wait(1500); shot('picker-chosen');
   if (!tapText(/resource-id="[^"]*button_add"/)) tapText(/text="(Add|Done|Select|Open)[^"]*"/i);
   check('a photo picked from the library is read', some && await until('document.querySelector(".found-card")', 60), await js(`return ${CARDS}.concat(window.said || [])`)); shot('picked');
+  if (!await js('return !!document.querySelector(".found-card")')) console.log(sh('logcat -d').split('\n').filter((l) => /chromium|MediaProvider|PhotoPicker|SecurityEx|FileNotFound|cr_/i.test(l)).slice(-25).join('\n'));
   await js(`document.querySelector('[aria-label="Discard this scan"]')?.click()`);
 });
 await part('phone camera', async () => {

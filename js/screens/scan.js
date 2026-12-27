@@ -101,7 +101,7 @@ async function read(job) {
       pending.found.push({ key: uid(), look: job.look, box: { x: 0, y: 0, w: src.width, h: src.height }, thumb: job.thumb, include: alone, match: null, answer: null, byHand: true, data: { ...blankItem(), colors: [nearestColor(hex)], hex } });
     }
     pending.looks[job.look] = look; job.state = 'done';
-  } catch { job.state = 'failed'; job.file = null; job.why = 'A photo could not be opened.'; }
+  } catch (err) { console.warn('photo not read:', err?.name, err?.message); job.state = 'failed'; job.file = null; job.why = 'A photo could not be opened.'; }
   pump(); tick();
 }
 
@@ -276,8 +276,9 @@ function cameraView() {
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('unsupported');
       // ask for the largest picture the sensor gives; the browser settles on the nearest size it has
-      stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: facing }, width: { ideal: 4096 }, height: { ideal: 3072 } } });
-      track = stream.getVideoTracks()[0]; video.srcObject = stream;
+      const got = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: facing }, width: { ideal: 4096 }, height: { ideal: 3072 } } });
+      if (!root.isConnected) return got.getTracks().forEach((t) => t.stop()); // the screen was left before the camera came
+      stream = got; track = stream.getVideoTracks()[0]; video.srcObject = stream;
       // some phones hand over a camera that never sends a picture: ask for it once more
       const mine = stream; if (!again) setTimeout(() => { if (stream === mine && root.isConnected && !video.videoWidth) { mine.getTracks().forEach((t) => t.stop()); start(true); } }, 4000);
       const caps = track.getCapabilities?.() || {};

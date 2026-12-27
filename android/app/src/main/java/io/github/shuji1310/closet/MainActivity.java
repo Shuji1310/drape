@@ -56,7 +56,8 @@ public class MainActivity extends ComponentActivity {
 
     private WebView web;
     private ValueCallback<Uri[]> filePicker;
-    private PermissionRequest liveCamera;
+    /** Every open question of the page for the camera: one left without an answer holds up the next. */
+    private final List<PermissionRequest> liveCamera = new ArrayList<>();
     private boolean asking, allowed;
     private Uri photo;
     /** Photos another app shared: first waiting, then handed to the page by number under /shared/. */
@@ -117,11 +118,11 @@ public class MainActivity extends ComponentActivity {
                 boolean ours = HOST.equals(r.getOrigin().getHost()) && r.getResources().length == 1 && PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r.getResources()[0]);
                 if (!ours) { r.deny(); return; }
                 if (has(Manifest.permission.CAMERA)) { r.grant(r.getResources()); return; }
-                if (liveCamera != null) liveCamera.deny();
-                liveCamera = r; // the answer goes to the latest request: Android drops a second question while the first is open
+                liveCamera.add(r);
+                // Android drops a second question to the user while the first is open
                 if (!asking) { asking = true; requestPermissions(new String[] { Manifest.permission.CAMERA }, ASK_CAMERA_LIVE); }
             }
-            @Override public void onPermissionRequestCanceled(PermissionRequest r) { if (r == liveCamera) liveCamera = null; }
+            @Override public void onPermissionRequestCanceled(PermissionRequest r) { liveCamera.remove(r); }
             // while the camera starts there is nothing to show; the web view's own picture is a grey play button
             @Override public Bitmap getDefaultVideoPoster() { return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888); }
         });
@@ -140,7 +141,7 @@ public class MainActivity extends ComponentActivity {
         super.onResume();
         web.onResume();
         // the answer to the camera question arrives while the app is still paused, and a camera started then stays black
-        if (allowed) { allowed = false; web.postDelayed(() -> { if (liveCamera != null) liveCamera.grant(liveCamera.getResources()); liveCamera = null; }, 200); }
+        if (allowed) { allowed = false; web.postDelayed(() -> answerCamera(true), 200); }
     }
     @Override protected void onDestroy() { closeSave(false); web.destroy(); super.onDestroy(); }
 
@@ -190,6 +191,11 @@ public class MainActivity extends ComponentActivity {
         try { startActivityForResult(i, code); return true; } catch (ActivityNotFoundException | SecurityException e) { Log.w(TAG, "no app for " + i.getAction(), e); picked(null); return true; }
     }
     private void picked(Uri[] uris) { if (filePicker != null) filePicker.onReceiveValue(uris); filePicker = null; }
+    private void answerCamera(boolean yes) {
+        List<PermissionRequest> all = new ArrayList<>(liveCamera);
+        liveCamera.clear();
+        for (PermissionRequest r : all) if (yes) r.grant(r.getResources()); else r.deny();
+    }
     private void takePhoto() {
         File dir = new File(getCacheDir(), "camera");
         File[] old = dir.listFiles(); if (old != null) for (File f : old) if (!f.delete()) Log.w(TAG, "old photo kept");
@@ -201,7 +207,7 @@ public class MainActivity extends ComponentActivity {
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code, names, results);
         boolean ok = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
-        if (code == ASK_CAMERA_LIVE) { asking = false; allowed = ok; if (!ok && liveCamera != null) { liveCamera.deny(); liveCamera = null; } }
+        if (code == ASK_CAMERA_LIVE) { asking = false; allowed = ok; if (!ok) answerCamera(false); }
         if (code == ASK_CAMERA_APP) { if (ok) takePhoto(); else picked(null); }
     }
 

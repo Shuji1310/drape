@@ -52,7 +52,10 @@ jobs:
         with:
           name: closet-test-apk
       - run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      # a commit message with [camera] in it tries only those parts, which is quicker
       - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ONLY: ${{ contains(github.event.head_commit.message, '[camera]') && 'shared photo,choose photos,phone camera' || '' }}
         with:
           api-level: 35
           target: google_apis
